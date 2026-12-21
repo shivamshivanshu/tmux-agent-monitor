@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import time
 from dataclasses import dataclass
+from unittest.mock import patch
 
 from monitor import inventory, sidebar
 from monitor.tmux import Server, TmuxError
@@ -49,6 +50,21 @@ class SidebarTest(TmuxTest):
 
     def state(self, target: str, fmt: str = sidebar.GEOMETRY) -> str:
         return self.s.run("display", "-pt", target, fmt)
+
+    def test_closed_sidebar_reads_one_options_snapshot(self) -> None:
+        calls = []
+
+        def record(server: Server, *args: str) -> str:
+            calls.append(args)
+            return call(server, *args)
+
+        with self.server.writer():
+            self.s.run("set", "-s", "@am_save_views", "1_2:$0:@0.%0 3_4:$0:@0.%1")
+            call = Server.call
+            with patch.object(Server, "call", record):
+                sidebar.sync(self.server)
+            self.assertEqual([args for args in calls if args[0] == "show"], [("show", "-s")])
+            self.assertFalse(self.s.run("show", "-sqv", "@am_save_views"))
 
     def test_follow_rapid_switch_preserves_process_focus_and_unequal_layout(self) -> None:
         self.s.run("split-window", "-h", "-l", "25", "sleep 600",

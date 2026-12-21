@@ -268,8 +268,12 @@ def reconcile(server: Server, session: str, value: str, viewers: set[str],
 
 
 def entries(server: Server) -> list[tuple[str, str]]:
+    return parse_entries(server.call("show", "-s"))
+
+
+def parse_entries(options: str) -> list[tuple[str, str]]:
     return [("$" + sid, value) for sid, value in re.findall(
-        r'^@am_side_(\d+) "?([^"\n]+)"?$', server.call("show", "-s"), re.M)]
+        r'^@am_side_(\d+) "?([^"\n]+)"?$', options, re.M)]
 
 
 def sync(server: Server, *, hidden_only: bool = False) -> set[str] | None:
@@ -280,13 +284,15 @@ def sync(server: Server, *, hidden_only: bool = False) -> set[str] | None:
     except BlockingIOError:
         return set(server.call("show", "-sqv", "@am_save_views").split())
     try:
-        config, _, temporary = server.call("show", "-sv", "@am_side_config", ";",
-                                           "show", "-sqv", "@am_save_views").partition("\n")
-        if temporary:
+        options = server.call("show", "-s")
+        if re.search(r"^@am_save_views ", options, re.M):
             server.publish("set -su @am_save_views")
-        width, minimum, start, position = config.split(":")
+        config = re.search(r'^@am_side_config "?([^"\n]+)"?$', options, re.M)
+        if not config:
+            return
+        width, minimum, start, position = config[1].split(":")
         settings = Settings(int(width), int(minimum), start, Position(position))
-        active = dict(entries(server))
+        active = dict(parse_entries(options))
         if settings.start == "on":
             unseen = server.call("list-sessions", "-f", "#{!:#{@am_side_seen}}", "-F", "#{session_id}")
             for session in unseen.splitlines():
