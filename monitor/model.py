@@ -72,7 +72,6 @@ class Absent:
 @dataclass(frozen=True)
 class Screen:
     text: str
-    title: str = ""
 
 
 @dataclass(frozen=True)

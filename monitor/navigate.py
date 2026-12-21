@@ -82,16 +82,28 @@ def switch(server: Server, client: Client, target: str) -> None:
         raise TmuxError("target changed")
 
 
+def origin(server: Server, client: Client) -> str | None:
+    from .sidebar import option, work_pane
+
+    fmt = "#{?@am_origin_" + client.key + ",1,0} #{" + option(client.session) + "}"
+    saved, value = server.call("display", "-pt", client.pane, fmt).split(" ", 1)
+    if saved == "1":
+        return None
+    pane = work_pane(server, client, value)
+    target = f"{client.session}:{client.window}.{pane}"
+    ref = inventory.read_pane(server, pane) if pane else None
+    if ref and not ref.dead and ref.aliases[0].window == client.window:
+        root = process.snapshot([ref]).get(ref.root)
+        if root:
+            return f"{server.epoch},{client.key},{target},{process.root_key(root)}"
+    if pane != client.pane:
+        return None
+    raise TmuxError("origin process unavailable")
+
+
 def jump(server: Server, client: Client, row: Row, alias: Alias | None = None) -> None:
     with server.writer():
-        origin = next((r for r in inventory.read(server) if r.pane == client.pane), None)
-        if not origin:
-            raise TmuxError("origin closed")
-        root = process.snapshot([origin]).get(origin.root)
-        if not root:
-            raise TmuxError("origin process unavailable")
-        name = "@am_origin_" + client.key
-        saved = server.call("show", "-sqv", name)
+        value = origin(server, client)
         ref = live_ref(server, row)
         choice = alias or preferred(ref, client)
         if not any(a.window == choice.window and a.session == choice.session for a in ref.aliases):
@@ -101,9 +113,8 @@ def jump(server: Server, client: Client, row: Row, alias: Alias | None = None) -
             message(server, client, "Agent already selected")
             return
         switch(server, client, target)
-        if not saved:
-            value = f"{server.epoch},{client.key},{client.target},{process.root_key(root)}"
-            server.publish(f"set -s {name} '{value}'")
+        if value:
+            server.publish(f"set -s @am_origin_{client.key} '{value}'")
     server.call("run-shell", "-b", schedule.callback(server, "scan event"))
 
 

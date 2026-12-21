@@ -4,6 +4,7 @@ import base64
 import binascii
 import os
 import subprocess
+import time
 import unicodedata
 
 from .model import Alias, Row
@@ -12,6 +13,7 @@ from .tmux import Server, TmuxError
 
 
 DETACHED_HEAD = 1
+CACHE_SECONDS = 5
 
 
 def cells(ch: str) -> int:
@@ -74,6 +76,7 @@ def project(path: str) -> str:
 class Labels:
     def __init__(self, server: Server) -> None:
         self.server = server
+        self.expires = time.monotonic() + CACHE_SECONDS
         self.projects: dict[str, str] = {}
         self.paths: dict[tuple[str, str], str] = {}
         self.sessions: dict[str, str] = {}

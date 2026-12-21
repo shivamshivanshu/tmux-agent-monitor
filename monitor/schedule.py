@@ -68,8 +68,8 @@ def fire(server: Server, trigger: str, ticket: str) -> None:
 
     server.publish("if-shell -F '#{@agent-monitor-diagnostics}' 'set -sF @am_launches \"#{e|+:#{@am_launches},1}\"'")
     with server.writer():
-        backend, periodic, follow, last, diagnostics = server.call(
-            "display", "-p", "#{@am_backend}:#{@am_periodic}:#{@am_follow}:#{@am_last_scan}:#{@agent-monitor-diagnostics}"
+        backend, periodic, follow, last, session_side, diagnostics = server.call(
+            "display", "-p", "#{@am_backend}:#{@am_periodic}:#{@am_follow}:#{@am_last_scan}:#{@am_session_side}:#{@agent-monitor-diagnostics}"
         ).split(":")
         if trigger in ("periodic", "follow"):
             if not ticket or ticket != (periodic if trigger == "periodic" else follow):
@@ -85,6 +85,9 @@ def fire(server: Server, trigger: str, ticket: str) -> None:
         start = time.monotonic()
         if trigger != "follow":
             watch(server, backend)
+        if session_side == "1":
+            from . import sidebar
+            sidebar.sync(server)
         stats = reconcile(server, trigger)
         if trigger in ("periodic", "bootstrap"):
             cleanup_clients(server)

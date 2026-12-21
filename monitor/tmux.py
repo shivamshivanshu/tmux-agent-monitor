@@ -154,7 +154,7 @@ class Server:
         finally:
             os.close(fd)
 
-    def viewport(self, ref: PaneRef, preview: bool = False, title_hint: bool = False) -> Screen:
+    def viewport(self, ref: PaneRef, preview: bool = False) -> Screen:
         capture = [*self.cmd, "capture-pane", "-p", "-t", ref.pane]
         if preview:
             capture += ["-S", str(max(0, ref.height - 20))]
@@ -164,7 +164,4 @@ class Server:
         lines = text.splitlines()
         if len(lines) > 52:
             text = "\n".join(lines[:20] + [""] + lines[-32:])
-        if not title_hint:
-            return Screen(text)
-        title = bounded_read([*self.cmd, "display-message", "-pt", ref.pane, "#{pane_title}"], 4096)
-        return Screen(text, title.rstrip())
+        return Screen(text)

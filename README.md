@@ -20,7 +20,7 @@ DONE tells you a turn ended. Check the agent's output for success or failure.
 ## Installation
 
 Requires tmux **3.7 or later** on the server and Python **3.9 or later** on
-PATH, including curses for popups. The monitor reads foreground processes and
+PATH, including curses for the picker and sidebar. The monitor reads foreground processes and
 visible terminal controls. It works without agent hooks or a separate daemon.
 Only the [optional hooks](#optional-agent-hooks) send desktop notifications.
 
@@ -85,7 +85,7 @@ Use your existing tmux prefix, followed by one uppercase key.
 
 In either list, use j/k or arrows, Enter to jump, / to filter, Tab to group by
 session, v to preview, n to name and ? for help. Escape or q dismisses in
-command mode. The side list owns keyboard input while open. Ctrl-letter and
+command mode. The side popup owns keyboard input while open. Ctrl-letter and
 single-character prefixes support the repeat-to-close chord. Preview refreshes
 at most twice a second and never acknowledges the target. Naming accepts up to
 48 display cells. The picker looks up project and branch locally on demand.
@@ -94,6 +94,39 @@ Navigation targets the invoking client. Clients on the same session share the
 active window. Two sessions linked to the same window can also share the
 active split. The server counts each physical pane once. The first successful
 jump records an origin for that client until Q, disconnect, reload or disable.
+
+### Follow the session with a sidebar
+
+Set this before loading the monitor to make **prefix + B** toggle a tiled pane.
+The default setting is `popup`.
+
+```tmux
+set -g @agent-monitor-side-mode session
+```
+
+Each session starts with its sidebar off. Opening it adds a 34-column pane on
+the right and leaves focus on your work. The pane follows the session's active
+window. Use normal pane navigation to enter it. When multiple interactive
+clients select the sidebar, it ignores typing until only one selects it.
+Enter jumps to an agent without turning off the sidebar. A jump from the
+sidebar uses the last live work pane in that window for Q when available,
+preserving any existing return location. A jump to another session leaves
+each session's own sidebar setting in effect.
+
+Toggle it off from any pane with **prefix + B**, or press q or Escape at the
+top of the list. Killing the pane also turns it off. Reloading in session mode
+keeps the toggle. Switching back to `popup` or disabling the monitor clears it.
+
+The sidebar hides while detached, zoomed, narrower than 115 columns, linked
+to another session, or using synchronized panes. It returns on a safe window
+after the next scan. Splitting resizes applications and can redraw them. The
+monitor restores the previous layout when the pane geometry is unchanged.
+Layout savers see a real pane, so turn the sidebar off before taking snapshots.
+
+When the sidebar is the only other pane, zoom keeps it hidden behind your
+work. Removing it leaves one pane, which tmux cannot keep zoomed. Switching
+windows, reloading, disabling the plugin or making the window ineligible can
+therefore clear zoom in this case.
 
 ## Status and configuration
 

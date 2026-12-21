@@ -26,7 +26,7 @@ SPINNERS = {Kind.CODEX: CODEX_PROGRESS, Kind.CLAUDE: CLAUDE_PROGRESS}
 
 def phase(kind: Kind, text: str) -> Phase:
     owner = Identity(kind, "a" * 32, 2, 2, "native")
-    return classify(owner, Screen(text, "Permission requested · esc to interrupt")).phase
+    return classify(owner, Screen(text)).phase
 
 
 class Rules(unittest.TestCase):

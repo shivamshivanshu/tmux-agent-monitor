@@ -43,12 +43,12 @@ def visible(server: Server, refs: list[PaneRef]) -> set[str]:
     return viewed
 
 
-def observe(server: Server, ref: PaneRef, identity: Identity | Unknown | Absent, title_hint: bool = False) -> Evidence:
+def observe(server: Server, ref: PaneRef, identity: Identity | Unknown | Absent) -> Evidence:
     if not isinstance(identity, Identity):
         return Evidence(Phase.UNKNOWN, "unavailable", "process")
     if identity.stopped:
         return reduce.STOPPED
-    return rules.classify(identity, server.viewport(ref, title_hint=title_hint))
+    return rules.classify(identity, server.viewport(ref))
 
 
 def sample(server: Server, ref: PaneRef, owner: Identity | Unknown | Absent, prior: PaneState | None,
@@ -128,7 +128,7 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET) -> ScanStats
         stats.pending |= bool(state and state.needs_followup)
         commands = updates(ref, state, isinstance(owner, Absent))
         if commands:
-            changes.append((ref, owner, state, commands))
+            changes.append((ref, owner, commands))
 
     if changes:
         # Submissions share only this final compare-and-consume section.
@@ -136,7 +136,7 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET) -> ScanStats
             fresh = {r.pane: r for r in inventory.read(server)}
             snapshot = process.snapshot([fresh[r.pane] for r, *_ in changes if r.pane in fresh])
             batch = []
-            for ref, owner, state, commands in changes:
+            for ref, owner, commands in changes:
                 current = fresh.get(ref.pane)
                 if (not current or current.root != ref.root or current.inbox != ref.inbox
                         or process.identify(current, snapshot) != owner):

@@ -9,7 +9,7 @@ import shlex
 import time
 from dataclasses import replace
 
-from . import codec, inventory, render, schedule
+from . import codec, inventory, render, schedule, sidebar
 from .tmux import Server, TmuxError
 
 KEYS = dict(attention="A", side="B", picker="G", next="J", previous="K", peek="V", back="Q", label="N")
@@ -35,13 +35,15 @@ def bindings(server: Server) -> dict[str, str]:
     return dict(re.findall(r"^bind-key\s+(?:-r\s+)?-T prefix\s+([A-Z])\s+(.+)$", keys, re.M))
 
 
-def key_command(server: Server, action: str) -> list[str]:
+def key_command(server: Server, action: str, session_side: bool = False) -> list[str]:
     args = {"side": "picker side", "picker": "picker wide"}.get(action, action)
     if action in ("attention", "next", "previous"):
         args = "jump " + action
+    if action == "side" and session_side:
+        args = "toggle"
     client = " --client #{q:client_name} --source #{client_pid}_#{client_created}:#{q:session_id}:#{window_id}:#{pane_id}"
     job = schedule.callback(server, args + client)
-    if action in ("attention", "next", "previous", "back"):
+    if action in ("attention", "next", "previous", "back") or args == "toggle":
         return ["run-shell", "-b", job]
     size = ["-x", "#{client_width}", "-y", "0", "-w", "34", "-h", "100%"] if action == "side" else ["-w", "80%", "-h", "80%"]
     popup = ["display-popup", "-E", *size, schedule.CLI.replace("#", "##"),
@@ -85,9 +87,11 @@ def unhook(server: Server, data: dict) -> None:
             server.publish(f"set-hook -u -t '{sid}' -B @am_watch", f"set -u -t '{sid}' @am_watch")
 
 
-def clean(server: Server, reload: bool) -> None:
+def clean(server: Server, reload: bool, session_side: bool = False) -> None:
     data = manifest(server)
     had_epoch = bool(server.epoch)
+    if data.get("session_side"):
+        sidebar.cleanup(server, reload and session_side)
     server.publish("set -su @am_epoch")
     server = replace(server, epoch="")
     if not server.current():
@@ -120,7 +124,7 @@ def clean(server: Server, reload: bool) -> None:
                 token = codec.encode(replace(state, revision=0, redraw=None))
                 server.publish(f"set -p -t {ref.pane} @am_record {token}")
     owned = {"@am_" + k for k in [*COUNTERS, "backend", "follow", "periodic", "queued",
-                                   "cursor", "clock", "due", "last_scan", "W", "D", "R"]}
+                                   "session_side", "cursor", "clock", "due", "last_scan", "W", "D", "R"]}
     options = (line.partition(" ")[0] for line in server.call("show", "-s").splitlines())
     names = [name for name in options if name in owned or re.fullmatch(r"@am_(origin|picker)_\d+_\d+", name)]
     if names:
@@ -130,7 +134,8 @@ def clean(server: Server, reload: bool) -> None:
 
 def install(original: Server) -> None:
     with original.writer():
-        clean(original, reload=True)
+        session_side = setting(original, "side-mode", "popup") == "session"
+        clean(original, reload=True, session_side=session_side)
         server = replace(original, epoch=secrets.token_hex(12))
         monitor = ("-B" in server.call("list-commands", "set-hook")
                    and server.call("display", "-p", "#{pane_output_generation}").isdigit())
@@ -156,14 +161,14 @@ def install(original: Server) -> None:
         for scope in ("-g", "-gw"):
             existing = server.call("show-hooks", scope)
             hooks[scope] = []
-            for event in schedule.EVENTS:
+            for event in schedule.EVENTS + (sidebar.EVENTS if session_side else ()):
                 if not re.search("^" + event + r"(?:\[|$)", existing, re.M):
                     continue
                 index = 7941
                 while f"{event}[{index}]" in existing:
                     index += 1
                 hooks[scope].append(f"{event}[{index}]")
-        data = dict(epoch=server.epoch, hooks=hooks, keys=dict.fromkeys(keys, ""),
+        data = dict(epoch=server.epoch, hooks=hooks, session_side=session_side, keys=dict.fromkeys(keys, ""),
                     formats={k: [before[k], v] for k, v in formats.items()}, warnings=warnings)
         inactive = replace(original, epoch="")
         save(inactive, data)
@@ -171,8 +176,10 @@ def install(original: Server) -> None:
                          "set -s @am_clock '%s'")
         if not server.current():
             raise TmuxError("server changed during install")
+        if session_side:
+            server.publish("set -s @am_session_side 1")
         for key, action in keys.items():
-            server.publish(shlex.join(["bind", "-T", "prefix", key, *key_command(server, action)]))
+            server.publish(shlex.join(["bind", "-T", "prefix", key, *key_command(server, action, session_side)]))
         bound = bindings(server)
         data["keys"] = {key: bound[key] for key in keys}
         save(server, data)

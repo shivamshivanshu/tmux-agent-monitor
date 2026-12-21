@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import subprocess
 
-from monitor import labels
+from monitor import inventory, labels
+from monitor.picker import Picker
+from monitor.tmux import Server
 from tests.support import IDLE, TmuxTest, eventually
 
 
@@ -34,6 +36,25 @@ class LabelTest(TmuxTest):
         client.send(b"q")
         eventually(lambda: "@am_picker_" not in self.s.run("show", "-s"))
         return screen.decode(errors="replace")
+
+    def test_session_selects_first_arrival_and_refreshes_renamed_group(self) -> None:
+        self.s.cli("install")
+        self.s.attach()
+        server = Server.connect(self.s.socket)
+        picker = Picker(server, inventory.clients(server)[0], "session")
+        picker.key("\t")
+        picker.refresh()
+        self.assertFalse(picker.items)
+        self.s.agent("codex", IDLE)
+        self.s.cli("scan")
+        picker.refresh()
+        self.assertTrue(picker.selected.name.startswith("first"))
+        self.s.run("rename-session", "renamed")
+        picker.refresh()
+        self.assertTrue(picker.selected.name.startswith("first"))
+        picker.labels.expires = 0
+        picker.refresh()
+        self.assertTrue(picker.selected.name.startswith("renamed"))
 
     def test_project_outside_git_on_branch_and_detached(self) -> None:
         def git(*args: str) -> str:

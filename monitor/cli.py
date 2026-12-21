@@ -17,6 +17,9 @@ def arguments() -> argparse.Namespace:
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("install", "disable", "doctor"):
         commands.add_parser(name)
+    panel = commands.add_parser("panel")
+    panel.add_argument("session", type=int)
+    panel.add_argument("nonce")
     scan = commands.add_parser("scan")
     scan.add_argument("trigger", nargs="?", default="manual", help=argparse.SUPPRESS,
                       choices=["manual", "bootstrap", "periodic", "follow", "event"])
@@ -26,7 +29,7 @@ def arguments() -> argparse.Namespace:
         if name == "explain":
             sub.add_argument("pane")
         sub.add_argument("--json", action="store_true")
-    for name in ("jump", "picker", "peek", "back", "label"):
+    for name in ("jump", "picker", "peek", "back", "label", "toggle"):
         sub = commands.add_parser(name)
         if name == "jump":
             sub.add_argument("action", choices=["attention", "next", "previous"])
@@ -45,7 +48,7 @@ def report(server: Server, args: argparse.Namespace) -> None:
         if not ref:
             raise TmuxError("pane missing")
         owner = process.identify(ref, process.snapshot([ref]))
-        fresh = scan.observe(server, ref, owner, title_hint=True)
+        fresh = scan.observe(server, ref, owner)
         prior = codec.decode(ref.record)
         result = dict(pane=ref.pane, evidence=getattr(owner, "provenance", None),
                       reason=getattr(owner, "reason", None), observation=asdict(fresh),
@@ -89,6 +92,12 @@ def main() -> int:
                 print(install.doctor(server))
         elif not server.epoch:
             raise TmuxError("run agent-monitor install first")
+        elif args.command == "toggle":
+            from . import navigate, sidebar
+            sidebar.toggle(server, navigate.resolve(server, args.client, args.source))
+        elif args.command == "panel":
+            from .sidebar import run
+            run(server, f"${args.session}", args.nonce)
         elif args.command == "scan":
             from .schedule import fire
             fire(server, args.trigger, args.ticket)

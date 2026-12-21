@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import os
 import time
+from unittest.mock import Mock, patch
 
+from monitor import picker, sidebar
 from monitor.inventory import clients
-from monitor.tmux import Server
+from monitor.tmux import Server, TmuxError
 from tests.support import WAIT, TmuxTest, eventually
 
 
@@ -74,6 +77,35 @@ class PickerTest(TmuxTest):
         self.c.send(b"\r")
         eventually(lambda: clients(self.server)[0].pane == "%2")
         eventually(lambda: not self.overlay())
+
+    def test_session_retries_then_honors_preview_deadline_and_stale_epoch(self) -> None:
+        nonce = "a" * 24
+        identity = sidebar.Launch("$0", self.server.epoch, nonce, "%0", str(os.getpid())).identity
+        keys = "v??xx"
+        responses = iter(["timeout", *(["1"] * len(keys)), "0"])
+
+        class PanelServer(Server):
+            def call(self, *args: str) -> str:
+                if args == ("show", "-sqv", sidebar.option("$0")):
+                    return identity
+                if args[:3] == ("display", "-pt", "%0") and args[3].startswith(self.guard):
+                    current = next(responses)
+                    if current == "timeout":
+                        raise TmuxError("timeout")
+                    return f"{current} @0 {identity}"
+                return super().call(*args)
+
+        screen = Mock()
+        screen.getmaxyx.return_value = (30, 34)
+        screen.get_wch.side_effect = keys
+        with patch.dict(os.environ, TMUX_PANE="%0"), patch("curses.curs_set"), patch("curses.set_escdelay"), \
+                patch("curses.wrapper", lambda run: run(screen)), patch.object(picker, "time") as clock, \
+                patch.object(picker, "preview", wraps=picker.preview) as preview:
+            clock.monotonic.return_value = 1.0
+            sidebar.run(PanelServer.connect(self.s.socket), "$0", nonce)
+        self.assertEqual(screen.get_wch.call_count, len(keys))
+        screen.timeout.assert_called_with(500)
+        preview.assert_called_once()
 
     def test_peek_cancel_and_disable(self) -> None:
         self.c.send(b"\x02V")

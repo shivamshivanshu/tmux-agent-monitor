@@ -64,7 +64,10 @@ class Picker:
         self.groups: dict[str, str] = {}
 
     def refresh(self) -> None:
-        navigate.verify_client(self.server, self.client)
+        if self.mode != "session":
+            navigate.verify_client(self.server, self.client)
+        if time.monotonic() >= self.labels.expires:
+            self.labels = labels.Labels(self.server)
         rows = sorted(inventory.rows(self.server), key=navigate.priority)
         items = []
         for row in rows:
@@ -91,12 +94,11 @@ class Picker:
             self.groups = {sid: " ".join(f"{m}{values.count(m)}" for m in "WDR" if m in values)
                            for sid, values in marks.items()}
         self.items = items
-        if self.first:
+        if self.first and items:
             self.first = False
-            if items:
-                self.selected = items[0]
-                if self.peek:
-                    self.selected = next((i for i in items if i.row.ref.pane != self.client.pane), items[0])
+            self.selected = items[0]
+            if self.peek:
+                self.selected = next((i for i in items if i.row.ref.pane != self.client.pane), items[0])
         elif self.selected:
             self.selected = next((i for i in items if i.key == self.selected.key), None)
         self.frame = ""
@@ -200,7 +202,7 @@ class Picker:
             self.next_read = 0
         elif enter and self.selected:
             navigate.jump(self.server, self.client, self.selected.row, self.selected.alias)
-            return True
+            return self.mode != "session"
         elif key in ("j", curses.KEY_DOWN, "k", curses.KEY_UP):
             self.move(1 if key in ("j", curses.KEY_DOWN) else -1)
         elif key == "?":
@@ -219,19 +221,22 @@ class Picker:
                 self.text = ""
         return False
 
+    def read_key(self, win: curses.window) -> str | int | None:
+        if time.monotonic() >= self.next_read:
+            self.refresh()
+        self.draw(win)
+        win.timeout(max(1, int((self.next_read - time.monotonic()) * 1000)))
+        try:
+            return win.get_wch()
+        except curses.error:
+            return None
+
     def loop(self, win: curses.window) -> None:
         curses.curs_set(0)
         curses.set_escdelay(25)
         while True:
-            if time.monotonic() >= self.next_read:
-                self.refresh()
-            self.draw(win)
-            win.timeout(max(1, int((self.next_read - time.monotonic()) * 1000)))
-            try:
-                key = win.get_wch()
-            except curses.error:
-                continue
-            if self.key(key):
+            key = self.read_key(win)
+            if key is not None and self.key(key):
                 return
 
 
