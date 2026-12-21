@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from monitor.render import FORMATS, LEGACY
 from tests.support import CLAUDE, WORK, TmuxTest, eventually
 

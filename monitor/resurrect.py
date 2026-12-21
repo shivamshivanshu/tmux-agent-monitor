@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import fcntl
 import os
 import re
@@ -20,7 +18,7 @@ OPTION = "@resurrect-save-script-path"
 RESTORE = WRAPPER.with_name("agent-monitor-restore")
 RESTORE_KEY = shlex.quote(str(RESTORE)).replace("#", "##") + " --manual"
 RESTORE_OPTION = "@resurrect-restore-script-path"
-Registration = dict[str, list[str]]
+type Registration = dict[str, list[str]]
 
 
 def executable(path: Path) -> bool:
@@ -200,7 +198,7 @@ def run(script: Path, args: list[str], fd: int, timeout: float) -> int:
     child = subprocess.Popen([script, *args], pass_fds=(fd,), start_new_session=True)
     try:
         return child.wait(timeout=timeout)
-    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+    except subprocess.TimeoutExpired, KeyboardInterrupt:
         os.killpg(child.pid, signal.SIGKILL)
         child.wait()
         raise TmuxError("save interrupted or timed out") from None
@@ -273,5 +271,5 @@ def main(args: list[str]) -> int:
         return 2
     try:
         return save(Server.connect(), args)
-    except (OSError, TmuxError, ValueError, KeyError, TypeError):
+    except OSError, TmuxError, ValueError, KeyError, TypeError:
         return 1

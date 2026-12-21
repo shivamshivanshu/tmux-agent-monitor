@@ -1,18 +1,16 @@
-from __future__ import annotations
-
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 
 MAX_FRAME = 64 * 1024
 
 
-class Kind(str, Enum):
+class Kind(StrEnum):
     CLAUDE = "claude"
     CODEX = "codex"
 
 
-class Phase(str, Enum):
+class Phase(StrEnum):
     UNKNOWN = "unknown"
     IDLE = "idle"
     WORKING = "working"
@@ -20,7 +18,7 @@ class Phase(str, Enum):
     SUSPENDED = "suspended"
 
 
-class WaitReason(str, Enum):
+class WaitReason(StrEnum):
     APPROVAL = "approval"
     PERMISSION = "permission"
     QUESTION = "question"
@@ -142,7 +140,7 @@ class Row:
         return self.ref.pane, self.state.fingerprint
 
 
-class Event(str, Enum):
+class Event(StrEnum):
     PROMPT = "UserPromptSubmit"
     TOOL = "PostToolUse"
     REQUEST = "PermissionRequest"

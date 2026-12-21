@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import os
 import time
 from dataclasses import dataclass, replace
@@ -22,7 +20,7 @@ class Observation:
     record: str
 
 
-GenerationCache = dict[Observation, int]
+type GenerationCache = dict[Observation, int]
 
 
 @dataclass

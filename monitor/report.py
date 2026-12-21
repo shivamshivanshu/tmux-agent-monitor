@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import os
 import re
 import subprocess
@@ -122,5 +120,5 @@ def submit(agent: str, event: str, session_id: str | None, turn_id: str,
                 server.call(*server.pane_write(ref, commands))
                 if previous is not None:
                     resume.remember(server, ref, owner, revision, previous, received, event, session_id or "")
-    except (OSError, ValueError, IndexError, subprocess.SubprocessError, TmuxError):
+    except OSError, ValueError, IndexError, subprocess.SubprocessError, TmuxError:
         return

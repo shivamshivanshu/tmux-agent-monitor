@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import fcntl
 import json
 import os
@@ -27,7 +25,8 @@ class HookTest(unittest.TestCase):
         self.root = self.s.home / "monitor's checkout"
         self.entry = self.root / "bin/agent-monitor-hook"
         self.entry.parent.mkdir(parents=True)
-        shutil.copy(ROOT / "bin/agent-monitor-hook", self.entry)
+        for name in ("agent-monitor-hook", "agent-monitor", "entry.py"):
+            shutil.copy(ROOT / "bin" / name, self.entry.parent)
         package = self.root / "monitor"
         package.mkdir()
         (package / "__init__.py").write_text(f"__path__.append({str(ROOT / 'monitor')!r})\n")

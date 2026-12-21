@@ -1,5 +1,4 @@
 """Synthetic benchmark. Linux CPU includes tmux and its jobs, excluding pane workloads."""
-from __future__ import annotations
 
 import argparse
 import math
@@ -30,7 +29,7 @@ def cpu(pid: int, panes: set[int]) -> float:
     for _ in range(10):
         try:
             return ticks(pid, panes) / os.sysconf("SC_CLK_TCK")
-        except (ProcessLookupError, FileNotFoundError):
+        except ProcessLookupError, FileNotFoundError:
             continue
     raise RuntimeError("unstable tmux process tree")
 

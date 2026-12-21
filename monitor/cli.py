@@ -1,20 +1,20 @@
-from __future__ import annotations
-
 import argparse
 import json
 import sys
 import time
 from dataclasses import asdict
+from functools import partial
 
 from .tmux import Server, TmuxError
 
 
 def arguments() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="agent-monitor")
+    make_parser = partial(argparse.ArgumentParser, suggest_on_error=True)
+    parser = make_parser(prog="agent-monitor")
     parser.add_argument("-S", dest="socket")
     parser.add_argument("--server", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--epoch", help=argparse.SUPPRESS)
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=True, parser_class=make_parser)
     for name in ("install", "disable", "worker"):
         commands.add_parser(name)
     commands.add_parser("doctor").add_argument("--probe", action="store_true")

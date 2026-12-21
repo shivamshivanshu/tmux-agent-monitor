@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import errno
 import fcntl
 import os
@@ -15,14 +13,13 @@ import termios
 import time
 import unittest
 from pathlib import Path
-from typing import Callable, TypeVar
+from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "bin/agent-monitor"
-T = TypeVar("T")
 
 
-def eventually(check: Callable[[], T], timeout: float = 4) -> T:
+def eventually[T](check: Callable[[], T], timeout: float = 4) -> T:
     end = time.monotonic() + timeout
     while not (value := check()):
         if time.monotonic() >= end:

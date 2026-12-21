@@ -1,5 +1,4 @@
 """Private latest snapshot and per-owner hook associations."""
-from __future__ import annotations
 
 import fcntl
 import json
@@ -146,7 +145,7 @@ def read(file: Path, *, discard: bool = False) -> State:
         state = State(**raw)
         if valid(state):
             return state
-    except (TypeError, AttributeError, KeyError, ValueError, RecursionError):
+    except TypeError, AttributeError, KeyError, ValueError, RecursionError:
         pass
     raise TmuxError("invalid resume state")
 
@@ -375,10 +374,3 @@ def main(args: list[str]) -> None:
         launch(args)
     except (*ERRORS, KeyboardInterrupt):
         pass
-    shell = os.environ.get("SHELL", "")
-    if os.path.isabs(shell):
-        try:
-            os.execl(shell, "-" + os.path.basename(shell))
-        except OSError:
-            pass
-    os.execl("/bin/sh", "-sh")

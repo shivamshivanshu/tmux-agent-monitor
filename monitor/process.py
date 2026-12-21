@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import os
 import re
 import subprocess
@@ -111,7 +109,7 @@ def linux_tree(root: int) -> dict[int, Process]:
                         queue.extend(map(int, (thread / "children").read_text().split()))
                     except FileNotFoundError:
                         continue
-        except (FileNotFoundError, ProcessLookupError):
+        except FileNotFoundError, ProcessLookupError:
             continue
     return result
 
@@ -137,7 +135,7 @@ def snapshot(refs: list[PaneRef]) -> dict[int, Process]:
     if sys.platform == "darwin":
         try:
             return bsd_snapshot()
-        except (OSError, subprocess.SubprocessError, ValueError):
+        except OSError, subprocess.SubprocessError, ValueError:
             return {}
     result = {}
     for ref in refs:
@@ -145,7 +143,7 @@ def snapshot(refs: list[PaneRef]) -> dict[int, Process]:
             continue
         try:
             result.update(linux_tree(ref.root))
-        except (OSError, ValueError, IndexError):
+        except OSError, ValueError, IndexError:
             continue
     return result
 

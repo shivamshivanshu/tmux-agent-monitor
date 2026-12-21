@@ -1,12 +1,120 @@
-#!/usr/bin/env -S python3 -IS
-import sys
+#!/bin/sh
 
-if sys.version_info < (3, 9):
-    sys.exit("agent-monitor needs Python 3.9+ on PATH")
+mode=cli
+case ${0##*/} in
+    agent-monitor-launch) mode=launch ;;
+    agent-monitor-restore) mode=restore ;;
+    agent-monitor-resurrect) mode=resurrect ;;
+    *)
+        case ${1-} in
+            --am-hook) mode=hook; shift ;;
+            --am-tpm) mode=tpm; shift ;;
+        esac ;;
+esac
 
-from pathlib import Path
+query() {
+    # tmux passes stdout to the server. Time out the reader too if the server stalls.
+    # shellcheck disable=SC2016
+    set -- sh -c '
+        reply=$("$@" && printf .) || exit 1
+        printf %s "$reply"
+    ' sh tmux -N -S "$socket" "$@"
+    if timer=$(command -v timeout || command -v gtimeout); then
+        set -- "$timer" 2 "$@"
+    fi
+    "$@" </dev/null 2>/dev/null
+}
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from monitor.cli import main
+fail() {
+    [ "$mode" != hook ] || exit 0
+    message="agent-monitor: $1. Set @agent-monitor-python to Python 3.14+ with curses"
+    printf '%s\n' "$message" >&2
+    case $mode in
+        tpm) [ -z "$socket" ] || query display-message -l "$message" >/dev/null ;;
+        launch)
+            case ${SHELL-} in
+                /*) if [ -f "$SHELL" ] && [ -x "$SHELL" ]; then exec "$SHELL" -l; fi ;;
+            esac
+            exec /bin/sh -l ;;
+    esac
+    exit 1
+}
 
-sys.exit(main())
+cli_target() {
+    while [ "$#" -gt 0 ]; do
+        case $1 in
+            --s*=*|--e*=*) ;;
+            -S|--s*|--e*)
+                [ "$#" -gt 1 ] || break
+                if [ "$1" = -S ]; then socket=$2; fi
+                shift ;;
+            -S=*) socket=${1#-S=} ;;
+            -S*) socket=${1#-S} ;;
+            *) break ;;
+        esac
+        shift
+    done
+    action=${1-}
+}
+
+action=
+socket=
+expected=
+if [ "$mode" = cli ]; then cli_target "$@"; fi
+if [ -z "$socket" ] && [ -n "${TMUX-}" ]; then
+    pair=${TMUX%,*}
+    pid=${pair##*,}
+    session=${TMUX##*,}
+    [ "$pair" != "${pair%,*}" ] || fail "Invalid TMUX"
+    case $pid in ''|*[!0-9]*) fail "Invalid TMUX" ;; esac
+    case $session in -1) ;; ''|*[!0-9]*) fail "Invalid TMUX" ;; esac
+    socket=${pair%,*}
+    [ -n "$socket" ] || fail "Invalid TMUX"
+    expected=$pid,$socket
+fi
+
+python=
+if [ -n "$socket" ]; then
+    # Keep trailing newlines in the literal option distinguishable from the output delimiter.
+    newline='
+'
+    reply=$(query display-message -p '#{pid},#{socket_path}' ';' show-options -gqv @agent-monitor-python) || fail "Cannot query tmux"
+    identity=${reply%%"$newline"*}
+    [ "$identity" != "$reply" ] || fail "Cannot query tmux"
+    if [ -n "$expected" ] && [ "$identity" != "$expected" ]; then
+        fail "Stale TMUX server"
+    fi
+    value=${reply#*"$newline"}
+    if [ "$value" != . ]; then python=${value%"$newline".}; fi
+fi
+
+python=${python:-python3}
+case $python in
+    /*) ;;
+    */*|-*) fail "Expected a Python executable name or absolute path" ;;
+    *) python=$(command -v "$python") || fail "Python executable not found" ;;
+esac
+if [ ! -f "$python" ] || [ ! -x "$python" ]; then fail "Python is not executable"; fi
+
+case $mode:$action in
+    launch:*|tpm:*|cli:install)
+        check='import sys; print(sys.version_info >= (3, 14))'
+        if ! ready=$("$python" -IS -c "$check" </dev/null 2>/dev/null) || [ "$ready" != True ]; then
+            fail "Cannot start a compatible Python"
+        fi ;;
+esac
+
+launcher=$0
+while [ -L "$launcher" ]; do
+    link=$(readlink "$launcher") || fail "Cannot resolve launcher"
+    case $link in
+        /*) launcher=$link ;;
+        *) launcher=${launcher%/*}/$link ;;
+    esac
+done
+entry=${launcher%/*}/entry.py
+case $mode in
+    hook) "$python" -IS "$entry" hook "$@" 3>&1 >/dev/null 2>/dev/null; exit 0 ;;
+    tpm) "$python" -IS "$entry" cli install || fail "Installation failed" ;;
+    *) exec "$python" -IS "$entry" "$mode" "$@" ;;
+esac

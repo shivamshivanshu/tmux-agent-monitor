@@ -1,13 +1,10 @@
 #!/usr/bin/env -S python3 -IS
+"""Compatibility with cached plugins that invoke this file through python3."""
+import os
 import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
+launcher = os.path.join(os.path.dirname(os.path.realpath(__file__)), "agent-monitor")
 try:
-    from monitor.notify import main
-
-    main()
-except Exception:
-    # A hook failure must neither expose input in a traceback nor block the agent.
+    os.execl(launcher, launcher, "--am-hook", *sys.argv[1:])
+except OSError:
     pass

@@ -10,6 +10,6 @@ case $root in
     /*) ;;
     *) exit 0 ;;
 esac
-hook=$root/bin/agent-monitor-hook
-[ -f "$hook" ] && [ -r "$hook" ] || exit 0
-exec python3 -IS "$hook" "$@"
+launcher=$root/bin/agent-monitor
+[ -f "$launcher" ] && [ -x "$launcher" ] || exit 0
+exec "$launcher" --am-hook "$@"

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import base64
 import os
 import re
@@ -7,7 +5,7 @@ import secrets
 import shlex
 import time
 from dataclasses import astuple, dataclass
-from enum import Enum
+from enum import StrEnum
 
 from . import inventory, navigate, schedule
 from .inventory import Client
@@ -23,7 +21,7 @@ WINDOW = ("#{session_id}:#{window_id}:#{window_active}:#{window_linked}:#{sessio
           "#{P:#{?pane_active,#{pane_id},}}:" + LAST + ":" + GEOMETRY)
 
 
-class Position(str, Enum):
+class Position(StrEnum):
     LEFT = "left"
     RIGHT = "right"
 
@@ -303,7 +301,7 @@ def sync(server: Server, *, hidden_only: bool = False) -> set[str] | None:
         if not active:
             return
         viewers = {c.session for c in inventory.clients(server)}
-    except (TmuxError, ValueError):
+    except TmuxError, ValueError:
         return
     for session, value in active.items():
         if hidden_only and value != "on":

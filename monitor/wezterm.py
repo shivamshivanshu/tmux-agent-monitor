@@ -1,5 +1,4 @@
 """Opt-in snapshots for individual tmux client terminals."""
-from __future__ import annotations
 
 import base64
 import hashlib
@@ -148,7 +147,7 @@ def subscriptions(server: Server) -> tuple[Feed, tuple[Attachment, ...]]:
         try:
             if live.count(entry.client) == 1 and device(os.lstat(entry.tty)) == entry.device:
                 result.append(entry)
-        except (OSError, TmuxError):
+        except OSError, TmuxError:
             continue
     return feed, tuple(result)
 
@@ -181,7 +180,7 @@ def write_frame(server: Server, reserved: Feed, entry: Attachment, frame: bytes)
                 os.close(fd)
             except OSError:
                 pass
-    except (OSError, TmuxError):
+    except OSError, TmuxError:
         pass
     return 0
 
@@ -193,7 +192,7 @@ def clear(server: Server) -> None:
         for entry in clients:
             if 0 < deliver(server, feed, entry, CLEAR) < len(CLEAR):
                 feed = replace(feed, clients=tuple(a for a in feed.clients if a != entry))
-    except (TmuxError, OSError):
+    except TmuxError, OSError:
         pass
 
 
@@ -291,6 +290,6 @@ def publish(server: Server, period: int) -> set[str]:
         remaining = tuple(replace(a, pending=a.client not in sent) if a in recipients else a
                           for a in feed.clients)
         save(bounded, replace(feed, clients=remaining, signature=current))
-    except (OSError, TmuxError, ValueError):
+    except OSError, TmuxError, ValueError:
         pass
     return sent

@@ -1,6 +1,6 @@
 # Install tmux-agent-monitor
 
-Use tmux **3.7 or later** and Python **3.9 or later** with curses on the
+Use tmux **3.7 or later** and Python **3.14 or later** with curses on the
 machine running the tmux server. [TPM](https://github.com/tmux-plugins/tpm)
 installs the public plugin for you. No fork or manual clone is required.
 
@@ -20,6 +20,7 @@ instead, change `session` to `popup`. Both support `left` and `right`.
 # set -g @agent-monitor-resume 'manual'
 
 set -g @plugin 'shivamshivanshu/tmux-agent-monitor'
+# set -g @agent-monitor-python '/absolute/path/to/python3.14'
 set -g @agent-monitor-side-mode 'session'
 set -g @agent-monitor-side-position 'right'
 set -g @agent-monitor-side-width '34'
@@ -62,6 +63,25 @@ See [controls and settings](README.md#controls) for details.
 If you plan to move a checkout installed by an older version, update and
 reload it once at the original path first. This records the installed
 watcher command so the next reload can remove it after the move.
+
+### Choosing Python
+
+When upgrading, check that `python3` is Python 3.14+ with curses. If needed,
+uncomment `@agent-monitor-python` above and set it to one executable name
+(such as `python3.14`) or an absolute path. Paths can contain spaces. Flags,
+relative paths and shell commands are unsupported. Each caller resolves
+a name on its own PATH. Use an absolute path when tmux, agents and your
+shell have different environments.
+
+Each launch reads the target server's global option. An unset or empty
+option selects `python3`. A failed lookup or unusable setting stops the
+launch. Hooks skip the event silently. Reload your tmux configuration to
+restart the worker, then run `bin/agent-monitor doctor` inside tmux to
+verify the Python version and path. To reset the option in a running server,
+run `tmux set -gu @agent-monitor-python` and remove it from your config.
+
+Outside tmux, use `bin/agent-monitor -S /path/to/socket doctor` to select
+a server. Without a target, hooks and `doctor --probe` use `python3` on PATH.
 
 ### Saving layouts
 

@@ -1,5 +1,4 @@
 """Agent notification hooks. Only explicit input requests ring the terminal."""
-from __future__ import annotations
 
 import json
 import os
@@ -40,7 +39,7 @@ def parse(argv: list[str], raw: bytes) -> Hook | None:
         return None
     try:
         data = json.loads(raw.decode(), parse_constant=invalid_constant)
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         return None
     if not isinstance(data, dict) or data.get("agent", agent) != agent:
         return None
@@ -110,7 +109,7 @@ def emit(toast: str) -> None:
                     os.write(fd, toast.encode())
             finally:
                 os.close(fd)
-    except (OSError, ValueError, TmuxError):
+    except OSError, ValueError, TmuxError:
         pass
 
 

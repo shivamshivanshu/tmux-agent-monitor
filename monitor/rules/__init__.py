@@ -1,5 +1,4 @@
 """Screen rules v1. Only the current control region can produce a match."""
-from __future__ import annotations
 
 import re
 

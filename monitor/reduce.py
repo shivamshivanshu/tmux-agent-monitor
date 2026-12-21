@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from dataclasses import replace
 
 from .model import Absent, Event, Evidence, Hint, Identity, PaneState, Phase, Unknown

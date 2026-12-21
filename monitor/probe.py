@@ -1,7 +1,6 @@
-from __future__ import annotations
-
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -78,7 +77,9 @@ def probe() -> str:
             subprocess.run(["tmux", "-S", socket, "-f", "/dev/null", "new-session", "-d",
                             "-x", "120", "-y", "30", "printf ready; while read word; do echo changed; done"],
                            env=env, check=True, timeout=5)
-            return "isolated probe passed\n" + exercise(Server.connect(socket))
+            server = Server.connect(socket)
+            server.call("set", "-g", "@agent-monitor-python", sys.executable)
+            return "isolated probe passed\n" + exercise(server)
         except subprocess.SubprocessError as error:
             raise TmuxError("probe failed: tmux startup") from error
         finally:

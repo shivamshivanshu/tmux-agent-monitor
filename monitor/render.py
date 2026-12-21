@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 LEGACY = "#{?#{@claude_state}, #[default]  , }"
 COLORS = {"W": "#fb4934", "D": "#689d6a", "R": "#d79921"}
 FORMATS = ("window-status-format", "window-status-current-format")

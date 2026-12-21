@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import base64
 import binascii
 import hashlib
@@ -88,7 +86,7 @@ def decode(token: str) -> PaneState | None:
         data["phase"] = Phase(data["phase"])
         state = PaneState(**data)
         return state if encode(state) == token else None
-    except (ValueError, TypeError, KeyError, binascii.Error):
+    except ValueError, TypeError, KeyError, binascii.Error:
         return None
 
 
@@ -115,5 +113,5 @@ def decode_hint(token: str) -> Hint | None:
             data["reason"] = WaitReason(data["reason"])
         hint = Hint(**data)
         return hint if encode_hint(hint) == token else None
-    except (ValueError, TypeError, KeyError, binascii.Error):
+    except ValueError, TypeError, KeyError, binascii.Error:
         return None

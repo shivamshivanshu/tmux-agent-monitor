@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import unittest
 
 from monitor.model import Identity, Kind, Phase, Screen

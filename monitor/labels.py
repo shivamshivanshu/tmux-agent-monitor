@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import base64
 import binascii
 import os
@@ -59,7 +57,7 @@ def custom(row: Row) -> str:
     if row.ref.label.startswith(prefix) and len(row.ref.label) < 1024:
         try:
             return clip(base64.urlsafe_b64decode(row.ref.label[len(prefix):]).decode(), 48)
-        except (ValueError, binascii.Error):
+        except ValueError, binascii.Error:
             pass
     return ""
 
@@ -75,7 +73,7 @@ def project(path: str) -> str:
         except subprocess.CalledProcessError as error:
             if error.returncode != DETACHED_HEAD:
                 break
-        except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        except OSError, UnicodeError, subprocess.TimeoutExpired:
             break
     return ""
 

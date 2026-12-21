@@ -25,6 +25,7 @@ in your tmux configuration.
 ```tmux
 # -----BEGIN----- tmux-agent-monitor
 set -g @plugin 'shivamshivanshu/tmux-agent-monitor'
+# set -g @agent-monitor-python '/absolute/path/to/python3.14'
 set -g @agent-monitor-side-mode 'session'
 set -g @agent-monitor-side-position 'right'
 # Optional, requires the agent hooks
@@ -33,7 +34,9 @@ set -g @agent-monitor-side-position 'right'
 ```
 
 Reload your configuration, press **prefix + I** to install, then **prefix + B**
-to toggle the sidebar. Requires tmux 3.7+ and Python 3.9+ with curses.
+to toggle the sidebar. Requires tmux 3.7+ and Python 3.14+ with curses.
+If `python3` is older, set [`@agent-monitor-python`](INSTALL.md#choosing-python)
+to the absolute interpreter path before reloading.
 
 [Copy the full Quickstart configuration](INSTALL.md#quickstart) for panel
 sizing, startup, key bindings, colors and tmux-resurrect. The monitor works
@@ -197,7 +200,10 @@ export TMUX_AGENT_MONITOR_DIR="/absolute/path/to/tmux-agent-monitor"
 
 Setting the variable disables fallback. An invalid path or missing entry point
 silently skips the hook. The plugin runs code from the checkout on each event,
-so changes to that code apply immediately.
+so changes to that code apply immediately. Cached plugins and commands using
+`bin/agent-monitor-hook` still need a working `python3` on PATH to start the
+compatibility shim. It forwards to the configured interpreter. Refresh the
+plugins to use the configured interpreter directly.
 
 For a fresh install, run the pair for each agent you use from this repo root.
 
@@ -245,7 +251,8 @@ notifications. See the [wire format, privacy and delivery limits](docs/wezterm.m
 
 ## Diagnostics and limits
 
-From the plugin directory, `bin/agent-monitor doctor` checks live bindings,
+From the plugin directory, `bin/agent-monitor doctor` reports the selected
+Python version and executable for this invocation and checks live bindings,
 hooks, session monitor registrations and the last scan. Reload to repair
 a missing watcher. If another command owns `@am_watch`, resolve the conflict
 first. Reload and disable leave that command in place.
@@ -254,6 +261,8 @@ Run `bin/agent-monitor doctor --probe` to test the binary on PATH in a
 disposable server without loading your config. It checks capture, split
 geometry, focus, hook delivery and whether the installed watcher triggers
 a scan. On the polling backend it waits for a completed periodic scan.
+The probe uses the selected Python for its own workers. Outside tmux it
+requires `python3` on PATH and does not accept `-S`.
 
 ```sh
 bin/agent-monitor list --json

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import base64
 import json
 import re
@@ -65,6 +63,6 @@ def manifest(server: Server) -> dict:
         data = json.loads(base64.b64decode(value, altchars=b"-_", validate=True))
         if isinstance(data, dict) and _valid(data):
             return data
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         pass
     raise TmuxError("invalid installation metadata")

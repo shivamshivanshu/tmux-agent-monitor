@@ -1,5 +1,4 @@
 """Bind a protected save to the upstream layout and authorize new panes after restore."""
-from __future__ import annotations
 
 import hashlib
 import os

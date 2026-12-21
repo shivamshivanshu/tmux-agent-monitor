@@ -1,10 +1,9 @@
-from __future__ import annotations
-
 import base64
 import importlib.util
 import re
 import secrets
 import shlex
+import sys
 import time
 from dataclasses import replace
 
@@ -266,6 +265,7 @@ def doctor(server: Server) -> str:
     expected_hooks = sum(map(len, data.get("hooks", {}).values()))
     hooks = len(owned_hooks(server, data.get("hooks", {}), server.epoch))
     lines = [f"client {version}, server {server.version}, backend {backend or 'disabled'}",
+             f"Python {sys.version.split()[0]} ({sys.executable})",
              f"{keys}/{len(expected)} keys, {hooks}/{expected_hooks} hooks",
              f"last scan {age}s ago" if age is not None else "no successful scan"]
     if keys != len(expected) or hooks != expected_hooks:
