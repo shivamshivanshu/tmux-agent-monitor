@@ -8,6 +8,8 @@ PROMPT = "❯"
 _INTERRUPT = re.compile(r"^(?:esc to interrupt|[✢✳✶✻✽·✦✷] .{1,120}esc to interrupt)")
 _SPINNER = re.compile(r"^[✢✳✶✻✽✦✷] [\w -]{1,48}(?:…|\.\.\.)(?: \(.{1,120}\))?$")
 _SEPARATOR = re.compile(r"[─━]{4,}")
+_LABELED = re.compile(r"─{4,} [^\s─](?:[^─]{0,78}[^\s─])? ─+")
+_MODEL = re.compile(r"\b(?:opus|sonnet|haiku)\b")
 
 
 def dialog(heading: str, controls: str) -> bool:
@@ -24,9 +26,15 @@ def footer(lines: list[str]) -> Evidence:
 
 
 def composer(before: list[str], prompt: list[str]) -> Evidence:
-    if not before or not _SEPARATOR.fullmatch(before[-1]):
+    if not before or not 2 <= len(prompt) <= 5:
         return Evidence(Phase.UNKNOWN, "partial-prompt")
-    if len(prompt) < 2 or len(prompt) > 5 or not _SEPARATOR.fullmatch(prompt[1]):
+    if _LABELED.fullmatch(before[-1]):
+        if not (
+            len(prompt) == 4 and re.fullmatch(r"─{4,}", prompt[1])
+            and _MODEL.search(prompt[2]) and "%" in prompt[2] and "shift+tab" in prompt[3]
+        ):
+            return Evidence(Phase.UNKNOWN, "partial-prompt")
+    elif not _SEPARATOR.fullmatch(before[-1]) or not _SEPARATOR.fullmatch(prompt[1]):
         return Evidence(Phase.UNKNOWN, "partial-prompt")
     if any(_INTERRUPT.match(line) for line in prompt[2:]):
         return Evidence(Phase.WORKING, "interrupt")

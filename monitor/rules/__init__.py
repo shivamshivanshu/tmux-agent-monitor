@@ -10,6 +10,7 @@ _VIEWER = re.compile(
     r"(?:ctrl\+o to (?:collapse|return)|esc (?:to )?(?:exit|close|return)|"
     r"to (?:exit|close) (?:transcript|help)|esc to go back|q to quit)"
 )
+_PROMPT_GAP = re.compile(r"^([❯›])\s+")
 _OPTION = re.compile(r"(?:[❯›] )?\d{1,2}\. .+")
 
 
@@ -18,7 +19,10 @@ def classify(identity: Identity, screen: Screen) -> Evidence:
         return Evidence(Phase.UNKNOWN, "overflow")
     rules = claude if identity.kind == Kind.CLAUDE else codex
     rows = screen.text.rstrip().split("\n")[-32:]
-    lines = [row.strip(" │┃\r\t").casefold() for row in rows if row.strip(" │┃\r\t")]
+    lines = [
+        _PROMPT_GAP.sub(r"\1 ", line.casefold())
+        for row in rows if (line := row.strip(" │┃\r\t\xa0"))
+    ]
     if not lines or any("\x1b" in line or "\ufffd" in line for line in lines):
         return Evidence(Phase.UNKNOWN, "incomplete")
     if _VIEWER.search(lines[-1]):

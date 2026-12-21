@@ -5,6 +5,7 @@ import re
 from ..model import Evidence, Phase
 
 PROMPT = "›"
+_SEPARATOR = re.compile(r"─{4,}")
 _PROGRESS = re.compile(r"[•◦⠁-⣿] .{1,140}esc to interrupt\)?$")
 _QUEUED = re.compile(r"^(?:↑|up) (?:to )?edit last queued message")
 _APPROVALS = (
@@ -28,6 +29,19 @@ def footer(lines: list[str]) -> Evidence:
 
 
 def composer(before: list[str], prompt: list[str]) -> Evidence:
+    top = before[-1] if before else ""
+    bottom = prompt[1] if len(prompt) > 1 else ""
+    if top.startswith(("─", "━")) or bottom.startswith(("─", "━")):
+        if not (
+            _SEPARATOR.fullmatch(top) and _SEPARATOR.fullmatch(bottom)
+            and len(prompt) in (3, 4) and prompt[2].startswith("gpt-") and "%" in prompt[2]
+            and (len(prompt) == 3 or "? for shortcuts" in prompt[3])
+        ):
+            return Evidence(Phase.UNKNOWN, "partial-prompt")
+        if len(before) >= 2 and _PROGRESS.fullmatch(before[-2]):
+            return Evidence(Phase.WORKING, "progress")
+        return Evidence(Phase.IDLE, "prompt")
+
     if len(prompt) > 3:
         return Evidence(Phase.UNKNOWN, "partial-prompt")
     progress = footer(before)
