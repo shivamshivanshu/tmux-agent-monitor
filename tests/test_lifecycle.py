@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 import time
 
+from monitor import install, resurrect
 from monitor.tmux import TmuxError, Server
 from tests.support import CLI, ROOT, TmuxTest, WORK, eventually
 
@@ -82,6 +83,49 @@ class LifecycleTest(TmuxTest):
         self.assertNotEqual(self.s.run("show", "-sqv", "@am_follow"), "0_lost")
         self.s.cli("scan", "event")
         self.assertEqual(recovered, self.s.run("show", "-sv", "@am_periodic"))
+
+    def test_invalid_installation_preserves_bindings_hooks_and_epoch(self) -> None:
+        self.s.cli("install")
+        server = Server.connect(self.s.socket)
+        original = install.manifest(server)
+        commands = [("show", "-sv", "@am_epoch"), ("list-keys", "-T", "prefix"),
+                    ("show-hooks", "-g"), ("show-hooks", "-gw"), ("show", "-gv", "status-right")]
+        before = [self.s.run(*args) for args in commands]
+        invalid = [
+            dict(epoch=""), dict(keys={"M": ""}), dict(keys={"B": None}),
+            dict(formats={"status-left": ["", ""]}), dict(formats={"status-right": ["bad\x00", ""]}),
+            dict(formats={"window-status-format": ["one"]}),
+            dict(hooks={"-w": []}), dict(hooks={"-g": ["bad-name[1]"]}),
+            dict(hooks={"-gw": ["pane-exited"]}), dict(hooks={"-gw": [1]}),
+            dict(watch=[]), dict(warnings=[{}]), dict(session_side=1),
+            dict(resurrect={"key": ["old", "new"]}),
+            dict(resurrect={"path": ["old", "new"], "restore": ["old", 0]}),
+        ]
+        for data in [[], {"epoch": server.epoch}, *(original | change for change in invalid)]:
+            with self.subTest(data=data), server.writer():
+                install.save(server, data)
+                with self.assertRaisesRegex(TmuxError, "invalid installation metadata"):
+                    install.clean(server, reload=False)
+                self.assertEqual([self.s.run(*args) for args in commands], before)
+
+    def test_save_only_registration_and_interrupted_install(self) -> None:
+        self.s.cli("install")
+        server = Server.connect(self.s.socket)
+        self.s.run("set", "-g", "@agent-monitor-resurrect", "on",
+                   ";", "set", "-g", resurrect.OPTION, str(resurrect.WRAPPER),
+                   ";", "bind", "G", "display", "mine")
+        data = install.manifest(server)
+        data.pop("watch")
+        data["keys"] = dict.fromkeys(data["keys"], "")
+        data["resurrect"] = {"path": ["original", str(resurrect.WRAPPER)]}
+        install.save(server, data)
+        with self.assertRaisesRegex(TmuxError, "missing restore registration"):
+            resurrect.original(server, quiet=True, restoring=True)
+        self.s.cli("disable")
+        self.assertEqual(self.s.run("show", "-gv", resurrect.OPTION), "original")
+        self.assertNotIn("B", install.bindings(server))
+        self.assertIn("mine", install.bindings(server)["G"])
+        self.assertFalse(self.s.run("show", "-qv", "@am_watch"))
 
     def test_interrupted_cleanup(self) -> None:
         base = self.s.run("show", "-gv", "status-right")

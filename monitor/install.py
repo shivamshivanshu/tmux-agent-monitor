@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import importlib.util
-import json
 import re
 import secrets
 import shlex
@@ -10,14 +9,11 @@ import time
 from dataclasses import replace
 
 from . import codec, inventory, render, resume, resurrect, schedule, sidebar
+from .installation import PREFIX_KEY, manifest, setting
 from .tmux import Server, TmuxError
 
 KEYS = dict(attention="A", side="B", picker="G", next="J", previous="K", peek="V", back="Q", label="N")
 COUNTERS = "launches scans captures candidates stale failures deferred elapsed_ms".split()
-
-
-def setting(server: Server, name: str, default: str) -> str:
-    return server.call("show", "-gqv", "@agent-monitor-" + name) or default
 
 
 def side_settings(server: Server, warnings: list[str], session_side: bool) -> sidebar.Settings:
@@ -49,16 +45,6 @@ def side_settings(server: Server, warnings: list[str], session_side: bool) -> si
         start = defaults.start
     return sidebar.Settings(width("side-width", defaults.width, 120),
                             width("min-work-width", defaults.min_work, 500), start, position)
-
-
-def manifest(server: Server) -> dict:
-    value = server.call("show", "-sqv", "@am_install")
-    if not value:
-        return {}
-    try:
-        return json.loads(base64.urlsafe_b64decode(value))
-    except (ValueError, TypeError):
-        raise TmuxError("invalid installation metadata") from None
 
 
 def bindings(server: Server) -> dict[str, str]:
@@ -200,7 +186,7 @@ def install(original: Server) -> None:
             key = setting(server, "key-" + action, default)
             if key == "none" or (not ui and action in ("side", "picker", "peek", "label")):
                 continue
-            if not re.fullmatch("[A-LN-Z]", key) or key in keys or key in bound:
+            if not PREFIX_KEY.fullmatch(key) or key in keys or key in bound:
                 warnings.append("skipped key for " + action)
             else:
                 keys[key] = action
@@ -270,10 +256,8 @@ def monitor_issues(server: Server, sessions: list[str]) -> list[str]:
 
 
 def doctor(server: Server) -> str:
-    import subprocess
     data = manifest(server)
-    version = subprocess.run(["tmux", "-V"], text=True, check=True, capture_output=True,
-                             timeout=0.3).stdout.strip()
+    version = server.call("-V").strip()
     backend, stamp = server.call("display", "-p", "#{@am_backend}:#{@am_last_scan}").split(":")
     age = int(time.time()) - int(stamp) if stamp.isdigit() else None
     installed = bindings(server)

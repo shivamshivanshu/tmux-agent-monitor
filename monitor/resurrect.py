@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import inventory, resume, schedule, sidebar
+from .installation import manifest, setting
 from .tmux import Server, TmuxError
 
 WRAPPER = Path(schedule.CLI).with_name("agent-monitor-resurrect")
@@ -98,14 +99,14 @@ def diagnose(server: Server, entry: Registration | None, mode: str) -> list[str]
 
 
 def original(server: Server, quiet: bool, *, restoring: bool = False) -> Path:
-    from .install import manifest, setting
-
     data = manifest(server)
     entry = data.get("resurrect")
     if (not server.epoch or data.get("epoch") != server.epoch or not entry
             or setting(server, "resurrect", "off") != "on"):
         raise TmuxError("missing save registration")
     if restoring:
+        if "restore" not in entry or not Path(entry["path"][0]).name:
+            raise TmuxError("missing restore registration")
         script, wrapper = entry["restore"]
         expected = str(RESTORE) if quiet else RESTORE_KEY
         current = server.call("show", "-gqv", RESTORE_OPTION) if quiet else binding(server, "C-r")

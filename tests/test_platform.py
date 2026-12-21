@@ -71,6 +71,14 @@ class PlatformTest(TmuxTest):
         self.s.cli("install")
         self.assertIn("1/1 session monitors", self.s.cli("doctor"))
 
+    def test_doctor_handles_version_failure_and_timeout(self) -> None:
+        server = Server.connect(self.s.socket)
+        command = ["tmux", "-V"]
+        for error in (subprocess.CalledProcessError(1, command), subprocess.TimeoutExpired(command, 0.3)):
+            with self.subTest(error=error), patch.object(install, "manifest", return_value={}):
+                with patch.object(subprocess, "run", side_effect=error), self.assertRaises(TmuxError):
+                    install.doctor(server)
+
     def test_doctor_reports_inherited_watcher_conflict(self) -> None:
         if not self.supports_monitors():
             return
