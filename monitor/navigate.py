@@ -120,7 +120,7 @@ def jump(server: Server, client: Client, row: Row, alias: Alias | None = None, *
         switch(server, client, target)
         if value:
             server.publish(f"set -s @am_origin_{client.key} '{value}'")
-    server.call("run-shell", "-b", schedule.callback(server, "scan event"))
+    server.publish(schedule.dispatch(server))
     return True
 
 

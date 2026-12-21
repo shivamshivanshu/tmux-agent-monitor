@@ -339,5 +339,4 @@ def run(server: Server, client: Client, mode: str) -> None:
     finally:
         with server.writer():
             if server.call("show", "-sqv", token) == str(os.getpid()):
-                server.publish("set -su " + token)
-                server.call("run-shell", "-b", schedule.callback(server, "scan event"))
+                server.publish("set -su " + token, schedule.dispatch(server))
