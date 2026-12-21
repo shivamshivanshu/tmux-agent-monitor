@@ -98,10 +98,13 @@ if [ ! -f "$python" ] || [ ! -x "$python" ]; then fail "Python is not executable
 
 case $mode:$action in
     launch:*|tpm:*|cli:install)
-        check='import sys; print(sys.version_info >= (3, 14))'
-        if ! ready=$("$python" -IS -c "$check" </dev/null 2>/dev/null) || [ "$ready" != True ]; then
-            fail "Cannot start a compatible Python"
-        fi ;;
+        check='import sys; print("ok" if sys.version_info >= (3, 14) else sys.version.split()[0])'
+        result=$("$python" -IS -c "$check" </dev/null 2>/dev/null) || fail "Cannot start Python"
+        case $result in
+            ok) ;;
+            [0-9].[0-9]*) fail "Python $result is too old" ;;
+            *) fail "Cannot verify Python version" ;;
+        esac ;;
 esac
 
 launcher=$0

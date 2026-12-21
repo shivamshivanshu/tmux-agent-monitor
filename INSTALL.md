@@ -70,12 +70,17 @@ relative paths and shell commands are unsupported. Each caller resolves
 a name on its own PATH. Use an absolute path when tmux, agents and your
 shell have different environments.
 
-Each launch reads the target server's global option. An unset or empty
-option selects `python3`. A failed lookup or unusable setting stops the
-launch. Hooks skip the event silently. Reload your tmux configuration to
-restart the worker, then run `bin/agent-monitor doctor` inside tmux to
-verify the Python version and path. To reset the option in a running server,
-run `tmux set -gu @agent-monitor-python` and remove it from your config.
+Each launch uses the target server's global setting, or `python3` when
+the setting is empty or unset. A name like `python3.14` selects that exact
+executable. If you remove it during an upgrade, update the setting too.
+Hooks silently skip events when the interpreter is unavailable.
+
+On install or reload, the monitor reports an outdated Python version before
+changing the server. If curses cannot load, tracking and keyboard navigation
+still work. The sidebar, picker, peek and label editor stay disabled.
+Run `bin/agent-monitor doctor` inside tmux to check the interpreter and
+warnings. To return to `python3`, remove the option from your config, run
+`tmux set -gu @agent-monitor-python` and reload the config.
 
 Outside tmux, use `bin/agent-monitor -S /path/to/socket doctor` to select
 a server. Without a target, hooks and `doctor --probe` use `python3` on PATH.

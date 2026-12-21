@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from monitor.install import bindings
+from monitor.tmux import Server
 from tests.support import CLI, ROOT, Scratch, TmuxTest
 
 OPTION = "@agent-monitor-python"
@@ -129,6 +131,25 @@ class RuntimeTest(TmuxTest):
         self.assertIn("3.14+", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         self.assert_quiet_hooks()
+        version = self.invoke(old, "-IS", "-c", "import sys; print(sys.version.split()[0])").stdout.strip()
+        for args in ((ROOT / "agent-monitor.tmux",), (CLI, "install")):
+            result = self.invoke(*args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(f"Python {version}", result.stderr)
+            self.assertIn(OPTION, result.stderr)
+        self.assertEqual(self.s.run("show", "-sqv", "@am_epoch"), "")
+
+    def test_broken_curses_disables_only_ui_bindings(self) -> None:
+        (self.s.home / "curses.py").write_text("raise ImportError('missing shared library')\n")
+        self.s.env["PYTHONPATH"] = str(self.s.home)
+        result = self.invoke(sys.executable, "-S", CLI.with_name("entry.py"), "cli", "install")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.s.wait_for_bootstrap()
+        self.assertIn("curses", self.s.cli("doctor"))
+        self.assertEqual(self.s.run("show", "-sqv", "@am_session_side"), "")
+        keys = bindings(Server.connect(self.s.socket))
+        self.assertEqual({key for key, cmd in keys.items() if "agent-monitor" in cmd}, set("AJKQ"))
+        self.assertNotIn("agent-monitor", self.s.run("show-hooks", "-g", "client-resized"))
 
     def test_tpm_failure_and_live_launch_shell(self) -> None:
         broken = self.s.home / "broken"

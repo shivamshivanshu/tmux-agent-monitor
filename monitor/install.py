@@ -1,5 +1,4 @@
 import base64
-import importlib.util
 import re
 import secrets
 import shlex
@@ -189,23 +188,26 @@ def install(original: Server) -> None:
         side = side_settings(server, warnings, session_side)
         bound = bindings(server)
         keys = {}
-        ui = importlib.util.find_spec("curses") and importlib.util.find_spec("_curses")
-        if not ui:
-            warnings.append("install Python curses for picker, peek and labels")
+        try:
+            import curses
+        except ImportError:
+            curses = None
+            warnings.append("Python cannot load curses, sidebar, picker, peek and labels disabled")
         for action, default in KEYS.items():
             key = setting(server, "key-" + action, default)
-            if key == "none" or (not ui and action in ("side", "picker", "peek", "label")):
+            if key == "none" or (curses is None and action in ("side", "picker", "peek", "label")):
                 continue
             if not PREFIX_KEY.fullmatch(key) or key in keys or key in bound:
                 warnings.append("skipped key for " + action)
             else:
                 keys[key] = action
 
+        sidebar_enabled = session_side and curses is not None
         hooks = {}
         for scope in ("-g", "-gw"):
             existing = server.call("show-hooks", scope)
             hooks[scope] = []
-            for event in schedule.EVENTS + (sidebar.EVENTS if session_side else ()):
+            for event in schedule.EVENTS + (sidebar.EVENTS if sidebar_enabled else ()):
                 if not re.search("^" + event + r"(?:\[|$)", existing, re.M):
                     continue
                 index = 7941
@@ -225,7 +227,7 @@ def install(original: Server) -> None:
             raise TmuxError("server changed during install")
         if data.get("resurrect"):
             resurrect.apply(server, data["resurrect"])
-        if session_side and ui:
+        if sidebar_enabled:
             server.publish(f"set -s @am_side_config {side.token()}",
                            "set -s @am_session_side 1")
         for key, action in keys.items():
