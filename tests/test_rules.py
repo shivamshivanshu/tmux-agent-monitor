@@ -67,6 +67,13 @@ class Rules(unittest.TestCase):
         self.assertEqual(phase(Kind.CODEX, CODEX_IDLE + "\n↑ edit last queued message"), Phase.WORKING)
         self.assertEqual(phase(Kind.CODEX, CODEX_IDLE + "\nEsc to exit"), Phase.UNKNOWN)
 
+    def test_boxed_codex_requires_adjacent_queue_control(self) -> None:
+        queue = f"{CODEX_PROGRESS}\n• Queued follow-up\n  Run the tests\n"
+        control = "Shift+← edit last queued message\n"
+        self.assertEqual(phase(Kind.CODEX, queue + control + CODEX_BOXED), Phase.WORKING)
+        self.assertEqual(phase(Kind.CODEX, queue + control + "finished\n" + CODEX_BOXED), Phase.IDLE)
+        self.assertEqual(phase(Kind.CODEX, queue + "> " + control + CODEX_BOXED), Phase.IDLE)
+
     def test_current_composer_variants(self) -> None:
         for model in ("Sonnet", "Haiku"):
             for label in ("a", "a" * 80, "a project"):

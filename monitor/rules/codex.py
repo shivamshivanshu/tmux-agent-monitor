@@ -7,7 +7,7 @@ from ..model import Evidence, Phase
 PROMPT = "›"
 _SEPARATOR = re.compile(r"─{4,}")
 _PROGRESS = re.compile(r"[•◦⠁-⣿] .{1,140}esc to interrupt\)?$")
-_QUEUED = re.compile(r"^(?:↑|up) (?:to )?edit last queued message")
+_QUEUED = re.compile(r"^(?:(?:↑|up)(?: to)?|shift\+←) edit last queued message")
 _APPROVALS = (
     "trust this folder?", "do you trust", "would you like to run the following command?",
     "would you like to make the following edits?", "would you like to grant these permissions?",
@@ -38,9 +38,8 @@ def composer(before: list[str], prompt: list[str]) -> Evidence:
             and (len(prompt) == 3 or "? for shortcuts" in prompt[3])
         ):
             return Evidence(Phase.UNKNOWN, "partial-prompt")
-        if len(before) >= 2 and _PROGRESS.fullmatch(before[-2]):
-            return Evidence(Phase.WORKING, "progress")
-        return Evidence(Phase.IDLE, "prompt")
+        progress = footer(before[-2:-1])
+        return progress if progress.phase == Phase.WORKING else Evidence(Phase.IDLE, "prompt")
 
     if len(prompt) > 3:
         return Evidence(Phase.UNKNOWN, "partial-prompt")
