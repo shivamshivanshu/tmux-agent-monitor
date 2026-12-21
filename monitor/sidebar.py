@@ -358,7 +358,7 @@ def toggle(server: Server, client: Client) -> None:
 
 def run(server: Server, session: str, nonce: str) -> None:
     import curses
-    from .picker import Picker
+    from .picker import Mouse, Picker, setup_screen
 
     pane = os.environ.get("TMUX_PANE", "")
     if not re.fullmatch(r"%\d+", pane):
@@ -374,8 +374,7 @@ def run(server: Server, session: str, nonce: str) -> None:
             return
 
     def loop(screen: curses.window) -> None:
-        curses.curs_set(0)
-        curses.set_escdelay(25)
+        setup_screen()
         picker = None
         fmt = server.guard + " #{window_id} #{" + name + "}"
         while True:
@@ -395,7 +394,12 @@ def run(server: Server, session: str, nonce: str) -> None:
                 key = picker.read_key(screen)
                 if key is None or key == curses.KEY_RESIZE:
                     continue
-                active = [c for c in inventory.clients(server) if c.pane == pane]
+                # tmux sends wheel events to the hovered pane without selecting it.
+                clients = inventory.clients(server)
+                if isinstance(key, Mouse) and key.scroll:
+                    active = [c for c in clients if c.window == wid]
+                else:
+                    active = [c for c in clients if c.pane == pane]
                 if len(active) != 1 or active[0].session != session:
                     continue
                 picker.client = active[0]

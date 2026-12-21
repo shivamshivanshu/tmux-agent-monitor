@@ -10,7 +10,7 @@ from monitor import inventory, labels, navigate, picker, sidebar
 from monitor.inventory import clients
 from monitor.model import Phase
 from monitor.tmux import Server, TmuxError
-from tests.support import WAIT, WORK, TmuxTest, eventually
+from tests.support import IDLE, WAIT, WORK, TmuxTest, eventually
 
 
 class PickerTest(TmuxTest):
@@ -80,6 +80,84 @@ class PickerTest(TmuxTest):
         self.c.send(b"\r")
         eventually(lambda: clients(self.server)[0].pane == "%2")
         eventually(lambda: not self.overlay())
+
+    def prepare_mouse_list(self) -> None:
+        self.s.run("set", "-g", "mouse", "on")
+        self.s.agent("codex", IDLE, "%0")
+        self.s.agent("codex", WORK, "%1")
+        self.s.cli("scan")
+
+    def test_mouse_click_jumps_in_both_popups(self) -> None:
+        self.s.run("set", "-g", "prefix", "C-j")
+        self.prepare_mouse_list()
+        for chord, x, y in ((b"\x0aB", 90, 4), (b"\x0aG", 26, 7)):
+            with self.subTest(chord=chord):
+                self.c.send(chord)
+                eventually(self.overlay)
+                self.assertIn(b"RUN", self.c.read(0.4))
+                self.c.send(f"\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m".encode())
+                eventually(lambda: not self.overlay())
+                eventually(lambda: b"Working" in self.c.read(0.1))
+                self.assertEqual(clients(self.server)[0].pane, "%1")
+                self.c.send(b"\x0aQ")
+                eventually(lambda: clients(self.server)[0].pane == "%0")
+
+    def test_popup_wheel_moves_selection_before_enter(self) -> None:
+        self.prepare_mouse_list()
+        self.c.send(b"\x02G")
+        eventually(self.overlay)
+        self.assertIn(b"RUN", self.c.read(0.4))
+        self.c.send(b"\x1b[<65;26;7M\r")
+        eventually(lambda: not self.overlay())
+        self.assertEqual(clients(self.server)[0].pane, "%1")
+
+    def test_mouse_targets_only_displayed_live_rows(self) -> None:
+        self.s.agent("codex", WORK, "%1")
+        self.s.cli("scan")
+        panel = picker.Picker(self.server, clients(self.server)[0], "wide")
+        panel.refresh()
+        panel.move(1)
+        win = Mock()
+        win.getmaxyx.return_value = (4, 34)
+        panel.colors = {}
+        panel.draw(win)
+        with patch.object(navigate, "jump") as jump:
+            for y in (0, 2, 3):
+                self.assertFalse(panel.key(picker.Mouse(y)))
+            panel.edit = "filter"
+            self.assertFalse(panel.key(picker.Mouse(1)))
+            panel.edit = ""
+            jump.assert_not_called()
+            self.assertTrue(panel.key(picker.Mouse(1)))
+            self.assertEqual(jump.call_args.args[2].ref.pane, "%1")
+            jump.reset_mock()
+            panel.draw(win)
+            self.s.run("kill-pane", "-t", "%1")
+            self.assertFalse(panel.key(picker.Mouse(1)))
+            jump.assert_not_called()
+
+    def test_sidebar_mouse_scroll_without_focus_and_jump(self) -> None:
+        self.s.run("resize-pane", "-Zt", "%0", ";", "set", "-g", "@agent-monitor-side-mode", "session")
+        self.s.cli("install")
+        self.prepare_mouse_list()
+        self.c.send(b"\x02B")
+
+        def view() -> str:
+            return self.s.run("capture-pane", "-pt", "%3")
+
+        eventually(lambda: self.s.run("display", "-p", "#{window_panes}") == "3")
+        eventually(lambda: "Waiting for approval" in view() and "RUN" in view())
+        self.c.send(b"\x1b[<65;91;2M")
+        eventually(lambda: "Waiting for approval" not in view())
+        self.assertEqual(self.s.run("display", "-p", "#{pane_id}"), "%0")
+        self.c.send(b"\x1b[<64;91;2M")
+        eventually(lambda: "Waiting for approval" in view())
+        self.assertEqual(self.s.run("display", "-p", "#{pane_id}"), "%0")
+        self.c.send(b"\x1b[<0;91;3M\x1b[<0;91;3m")
+        eventually(lambda: self.s.run("display", "-p", "#{pane_id}") == "%1")
+        self.assertIn("Agents", view())
+        self.c.send(b"\x02Q")
+        eventually(lambda: self.s.run("display", "-p", "#{pane_id}") == "%0")
 
     def test_attention_in_both_popups(self) -> None:
         for chord in (b"\x02B", b"\x02G"):
@@ -214,7 +292,7 @@ class PickerTest(TmuxTest):
         screen = Mock()
         screen.getmaxyx.return_value = (30, 34)
         screen.get_wch.side_effect = keys
-        with patch.dict(os.environ, TMUX_PANE="%0"), patch("curses.curs_set"), patch("curses.set_escdelay"), \
+        with patch.dict(os.environ, TMUX_PANE="%0"), patch.object(picker, "setup_screen"), \
                 patch("curses.wrapper", lambda run: run(screen)), patch.object(picker, "time") as clock, \
                 patch.object(picker, "preview", wraps=picker.preview) as preview:
             clock.monotonic.return_value = 1.0

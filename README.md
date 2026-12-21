@@ -60,6 +60,11 @@ agent needs approval, permission or an answer when the request is identifiable.
 A selected UNKNOWN row gives the reason detection failed. The list also shows
 time in the current state and adds session IDs to distinguish duplicate rows.
 
+With tmux mouse support enabled, click an agent row to jump or use the
+wheel to move the highlight. Scrolling over the sidebar keeps focus in your
+work pane. Saved chats still require Enter. The monitor leaves your mouse
+bindings unchanged.
+
 Use j/k or arrows, Enter to jump, / to search, Tab to group by
 session, v to preview, n to name and ? for help. Escape or q dismisses in
 command mode. The side popup owns keyboard input while open. Ctrl-letter and

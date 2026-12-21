@@ -29,6 +29,30 @@ WAIT = {
 }
 
 
+# Some Python builds omit button 5 even when ncurses uses five bits per button.
+WHEEL_DOWN = getattr(curses, "BUTTON5_PRESSED", 0)
+if not WHEEL_DOWN and hasattr(curses, "mousemask") and curses.BUTTON2_PRESSED == curses.BUTTON1_PRESSED << 5:
+    WHEEL_DOWN = curses.BUTTON4_PRESSED << 5
+
+
+@dataclass(frozen=True)
+class Mouse:
+    row: int
+    scroll: int = 0
+
+
+def setup_screen() -> None:
+    curses.curs_set(0)
+    curses.set_escdelay(25)
+    if not hasattr(curses, "mousemask"):
+        return
+    try:
+        curses.mousemask(curses.BUTTON1_PRESSED | curses.BUTTON4_PRESSED | WHEEL_DOWN)
+        curses.mouseinterval(0)
+    except curses.error:
+        pass
+
+
 def palette() -> dict[str, int]:
     try:
         if not curses.has_colors():
@@ -116,6 +140,7 @@ class Picker:
         self.mode = mode
         self.labels = labels.Labels(server)
         self.items: list[Item] = []
+        self.visible: list[Item] = []
         self.resumable = mode == "wide" and resume.mode(server) != "off"
         self.saved: resume.Snapshot | None = None
         self.choice = 0
@@ -193,6 +218,7 @@ class Picker:
     def draw(self, win: curses.window) -> None:
         height, width = win.getmaxyx()
         win.erase()
+        self.visible = []
         if self.colors is None:
             self.colors = palette()
 
@@ -224,7 +250,7 @@ class Picker:
         if self.help:
             for i, text in enumerate(("j/k ↑↓  move", "/  filter     Tab  group", "a  toggle WAIT + DONE",
                                       "v  preview    n  name",
-                                      "Enter  jump", "Esc/q  cancel", "?  close help")):
+                                      "Enter/click  jump", "Wheel  move", "Esc/q  cancel", "?  close help")):
                 line(i + 2, " " + text)
         elif not self.items:
             line(2, " No matching WAIT or DONE" if self.attention else " No matching agents")
@@ -236,12 +262,13 @@ class Picker:
             else:
                 line(2, " Select another agent")
         else:
-            size = max(1, height - 3)
+            size = max(0, height - 3)
             index = self.items.index(self.selected) if self.selected else 0
             offset = max(0, index - size + 1)
             positions = Counter(item.position for item in self.items)
             now = time.time()
-            for y, item in enumerate(self.items[offset:offset + size], 1):
+            self.visible = self.items[offset:offset + size]
+            for y, item in enumerate(self.visible, 1):
                 style = self.colors.get(item.row.state.mark, 0)
                 if item == self.selected:
                     style |= curses.A_REVERSE
@@ -258,7 +285,7 @@ class Picker:
         line(height - 1, footer, curses.A_DIM)
         win.refresh()
 
-    def key(self, key: str | int) -> bool:
+    def key(self, key: str | int | Mouse) -> bool:
         if self.mode == "side":
             if self.toggle:
                 self.toggle = False
@@ -267,6 +294,16 @@ class Picker:
             if key == prefix_byte(self.prefix):
                 self.toggle = True
                 return False
+        if isinstance(key, Mouse):
+            if self.edit or not self.visible:
+                return False
+            if key.scroll:
+                self.move(key.scroll)
+                return False
+            if not 1 <= key.row <= len(self.visible):
+                return False
+            self.selected = self.visible[key.row - 1]
+            key = curses.KEY_ENTER
         enter = key in ("\n", "\r", curses.KEY_ENTER)
         if self.saved:
             if key in ("q", "\x1b"):
@@ -340,19 +377,28 @@ class Picker:
                 self.text = ""
         return False
 
-    def read_key(self, win: curses.window) -> str | int | None:
+    def read_key(self, win: curses.window) -> str | int | Mouse | None:
         if time.monotonic() >= self.next_read:
             self.refresh()
         self.draw(win)
         win.timeout(max(1, int((self.next_read - time.monotonic()) * 1000)))
         try:
-            return win.get_wch()
+            key = win.get_wch()
+            if key != getattr(curses, "KEY_MOUSE", None):
+                return key
+            _, _, row, _, button = curses.getmouse()
+            if button == curses.BUTTON1_PRESSED:
+                return Mouse(row)
+            if button == curses.BUTTON4_PRESSED:
+                return Mouse(row, -1)
+            if WHEEL_DOWN and button == WHEEL_DOWN:
+                return Mouse(row, 1)
+            return None
         except curses.error:
             return None
 
     def loop(self, win: curses.window) -> None:
-        curses.curs_set(0)
-        curses.set_escdelay(25)
+        setup_screen()
         while True:
             key = self.read_key(win)
             if key is not None and self.key(key):

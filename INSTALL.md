@@ -50,6 +50,10 @@ set -g @agent-monitor-key-label 'N'
    picker, including on small or zoomed windows. In either list, press
    **a** to show just waiting agents and unseen completions.
 
+For mouse navigation, enable `set -g mouse on` in your tmux configuration.
+Click a live agent to jump or scroll to move the highlight. Mouse support
+depends on your terminal and Python curses build.
+
 The plugin defaults to a popup when you omit the side mode. For a session
 split, set `@agent-monitor-side-start` to `on` to open it automatically.
 The default sizes require 115 columns, including one column for the border.
