@@ -284,6 +284,7 @@ class Protected(Fixture):
 
     def test_stale_chat_after_ineligible_identical_save(self) -> None:
         self.configure()
+        self.s.run("rename-window", "work")
         self.s.run("set", "-g", "@resurrect-capture-pane-contents", "off")
         self.agent()
         self.hook(A)
@@ -348,6 +349,7 @@ class Protected(Fixture):
 
     def test_unchanged_layout_replaces_chat_then_clears(self) -> None:
         self.configure()
+        self.s.run("rename-window", "work")
         self.agent()
         self.hook(A)
         self.save()
