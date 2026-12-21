@@ -8,7 +8,7 @@ import selectors
 import stat
 import subprocess
 import time
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from typing import Iterator
 
@@ -119,8 +119,14 @@ class Server:
         return ["if-shell", "-F", "-t", ref.pane, "#{&&:" + self.guard + "," + root + "}",
                 " ; ".join(commands)]
 
+    def writer(self, *, inbox: bool = False) -> AbstractContextManager[None]:
+        return self._lock("-inbox" if inbox else "")
+
+    def worker(self) -> AbstractContextManager[None]:
+        return self._lock(f"-worker-{self.epoch}", nonblocking=True)
+
     @contextmanager
-    def writer(self, *, inbox: bool = False) -> Iterator[None]:
+    def _lock(self, suffix: str, *, nonblocking: bool = False) -> Iterator[None]:
         directory = f"/tmp/tmux-agent-monitor-{os.getuid()}"
         try:
             os.mkdir(directory, 0o700)
@@ -130,15 +136,15 @@ class Server:
         if info.st_uid != os.getuid() or info.st_mode != stat.S_IFDIR | 0o700:
             raise TmuxError("unsafe monitor lock directory")
         key = hashlib.sha256(os.fsencode(self.socket)).hexdigest()
-        path = f"{directory}/{key}-{self.pid}"
-        if inbox:
-            path += "-inbox"
+        path = f"{directory}/{key}-{self.pid}{suffix}"
         fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         try:
             info = os.fstat(fd)
             if info.st_uid != os.getuid() or info.st_mode != stat.S_IFREG | 0o600 or info.st_nlink != 1:
                 raise TmuxError("unsafe monitor lock file")
-            if self.deadline is None:
+            if nonblocking:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            elif self.deadline is None:
                 fcntl.flock(fd, fcntl.LOCK_EX)
             else:
                 while True:

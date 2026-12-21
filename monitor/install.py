@@ -92,7 +92,11 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
     had_epoch = bool(server.epoch)
     if data.get("session_side"):
         sidebar.cleanup(server, reload and session_side)
-    server.publish("set -su @am_epoch")
+    epoch = server.epoch or data.get("epoch", "")
+    commands = ["set -su @am_epoch"]
+    if re.fullmatch("[a-f0-9]{24}", epoch):
+        commands.append(schedule.signal(epoch))
+    server.publish(*commands)
     server = replace(server, epoch="")
     if not server.current():
         raise TmuxError("server changed during cleanup")
@@ -123,7 +127,7 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
             if state and state.revision:
                 token = codec.encode(replace(state, revision=0, redraw=None))
                 server.publish(f"set -p -t {ref.pane} @am_record {token}")
-    owned = {"@am_" + k for k in [*COUNTERS, "backend", "follow", "periodic", "queued",
+    owned = {"@am_" + k for k in [*COUNTERS, "backend", "follow", "periodic", "queued", "rescue", "worker",
                                    "session_side", "cursor", "clock", "due", "last_scan", "W", "D", "R"]}
     options = (line.partition(" ")[0] for line in server.call("show", "-s").splitlines())
     names = [name for name in options if name in owned or re.fullmatch(r"@am_(origin|picker)_\d+_\d+", name)]
@@ -191,7 +195,7 @@ def install(original: Server) -> None:
             put_format(server, name, value)
         server.publish(*(f"set -s @am_{k} 0" for k in COUNTERS))
         schedule.arm(server, "periodic", schedule.interval(backend))
-        server.publish(shlex.join(["run-shell", "-b", schedule.callback(server, "scan bootstrap")]))
+        server.publish(schedule.launch(server))
 
 
 def doctor(server: Server) -> str:

@@ -1,4 +1,4 @@
-"""Synthetic benchmark. Linux CPU includes tmux and its reaped children."""
+"""Synthetic benchmark. Linux CPU includes tmux and its jobs, excluding pane workloads."""
 from __future__ import annotations
 
 import argparse
@@ -12,11 +12,27 @@ from pathlib import Path
 from .support import IDLE, WAIT, WORK, ROOT, Scratch, eventually
 
 
-def cpu(pid: int) -> float:
+def ticks(pid: int, panes: set[int]) -> int:
+    base = Path(f"/proc/{pid}")
+    children = base / f"task/{pid}/children"
+    before = children.read_text()
+    live = sum(ticks(child, panes) for child in map(int, before.split()) if child not in panes)
+    fields = (base / "stat").read_text().rsplit(")", 1)[1].split()
+    # Reaping moves a child's CPU into its parent's cutime/cstime.
+    if children.read_text() != before:
+        raise ProcessLookupError
+    return live + sum(map(int, fields[11:15]))
+
+
+def cpu(pid: int, panes: set[int]) -> float:
     if not sys.platform.startswith("linux"):
         return float("nan")
-    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-    return sum(map(int, fields[11:15])) / os.sysconf("SC_CLK_TCK")
+    for _ in range(10):
+        try:
+            return ticks(pid, panes) / os.sysconf("SC_CLK_TCK")
+        except (ProcessLookupError, FileNotFoundError):
+            continue
+    raise RuntimeError("unstable tmux process tree")
 
 
 def distribution(values: list[float]) -> str:
@@ -52,16 +68,17 @@ def measure(case: str, seconds: int, popup: bool) -> None:
         if client:
             s.run("select-window", "-t", "@1")
         pid = int(s.run("display", "-p", "#{pid}"))
-        baseline = cpu(pid)
+        roots = set(map(int, s.run("list-panes", "-a", "-F", "#{pane_pid}").split()))
+        baseline = cpu(pid, roots)
         time.sleep(seconds)
-        after = cpu(pid)
+        after = cpu(pid, roots)
         s.run("set", "-g", "@agent-monitor-diagnostics", "on")
         s.cli("install")
         eventually(lambda: s.run("show", "-sqv", "@am_last_scan"))
         time.sleep(2)
         samples: dict[str, list[float]] = {"W": [], "D": [], "popup": []}
         failures = 0
-        before = cpu(pid)
+        before = cpu(pid, roots)
         start = time.monotonic()
         index = 0
         while time.monotonic() - start < seconds:
@@ -91,7 +108,7 @@ def measure(case: str, seconds: int, popup: bool) -> None:
                 failures += 1
             index += 1
             time.sleep(0.6)
-        end = cpu(pid)
+        end = cpu(pid, roots)
         elapsed = time.monotonic() - start
         print(case, s.run("display", "-p", "#{version} #{@am_backend}"),
               f"duration={elapsed:.2f}", "timeouts", failures, flush=True)

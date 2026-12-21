@@ -143,15 +143,18 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET) -> ScanStats
                     stats.stale += 1
                     continue
                 batch.extend([*server.pane_write(ref, commands), ";"])
-            if batch:
-                try:
-                    server.call(*batch[:-1])
-                except TmuxError:
-                    stats.stale += 1
-        # if-shell can succeed without running its guarded writes.
-        published = inventory.read(server)
-        marks = {r.pane: r.mark for r in published}
-        stats.pending |= any(r.inbox for r in published)
+            # if-shell can succeed without running its guarded writes.
+            status = ("list-panes", "-a", "-F", "#{pane_id} #{?#{@am_inbox},1,0} " + inventory.field("@am_mark"))
+            try:
+                published = server.call(*batch, *status)
+            except TmuxError:
+                stats.stale += 1
+                published = server.call(*status)
+        marks = {}
+        for line in published.splitlines():
+            pane, inbox, mark = line.split(" ")
+            marks[pane] = mark
+            stats.pending |= inbox == "1"
 
     summary = []
     if cursor != next_cursor:

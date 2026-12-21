@@ -15,7 +15,8 @@ FIELDS = ("session_id", "window_id", "window_index", "pane_id", "pane_index", "p
 def field(name: str) -> str:
     value = "#{" + name + "}"
     if name.startswith("@"):
-        return "#{?#{m/r:^[a-zA-Z0-9_=-]*$," + value + "}," + value + ",!}"
+        checked = "#{?#{m/r:^[a-zA-Z0-9_=-]*$," + value + "}," + value + ",!}"
+        return "#{?#{==:" + value + ",},," + checked + "}"
     return value
 
 

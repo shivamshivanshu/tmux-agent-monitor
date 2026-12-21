@@ -17,6 +17,7 @@ def arguments() -> argparse.Namespace:
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("install", "disable", "doctor"):
         commands.add_parser(name)
+    commands.add_parser("worker")
     panel = commands.add_parser("panel")
     panel.add_argument("session", type=int)
     panel.add_argument("nonce")
@@ -98,6 +99,9 @@ def main() -> int:
         elif args.command == "panel":
             from .sidebar import run
             run(server, f"${args.session}", args.nonce)
+        elif args.command == "worker":
+            from .schedule import worker
+            worker(server)
         elif args.command == "scan":
             from .schedule import fire
             fire(server, args.trigger, args.ticket)
