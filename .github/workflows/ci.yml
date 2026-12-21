@@ -29,9 +29,11 @@ jobs:
       - name: Prepare build dependencies
         run: |
           if [ "$RUNNER_OS" = macOS ]; then
-            brew install autoconf automake bison libevent ncurses pkgconf
+            brew install autoconf automake bison jemalloc libevent ncurses pkgconf utf8proc
             echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
-            echo "PKG_CONFIG_PATH=$(brew --prefix libevent)/lib/pkgconfig:$(brew --prefix ncurses)/lib/pkgconfig" >> "$GITHUB_ENV"
+            paths="$(brew --prefix libevent)/lib/pkgconfig:$(brew --prefix ncurses)/lib/pkgconfig"
+            paths="$paths:$(brew --prefix utf8proc)/lib/pkgconfig:$(brew --prefix jemalloc)/lib/pkgconfig"
+            echo "PKG_CONFIG_PATH=$paths" >> "$GITHUB_ENV"
           elif ! pkg-config --exists libevent; then
             git clone --depth=1 --branch release-2.1.12-stable https://github.com/libevent/libevent.git "$RUNNER_TEMP/libevent"
             cd "$RUNNER_TEMP/libevent"
@@ -45,7 +47,11 @@ jobs:
           git clone --depth=1 --branch "${{ matrix.tmux }}" https://github.com/tmux/tmux.git "$RUNNER_TEMP/source"
           cd "$RUNNER_TEMP/source"
           sh autogen.sh
-          ./configure --prefix="$RUNNER_TEMP/tmux" --disable-debug
+          flags=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            flags=(--enable-utf8proc --enable-jemalloc)
+          fi
+          ./configure --prefix="$RUNNER_TEMP/tmux" --disable-debug "${flags[@]}"
           make -j2
           make install
           echo "$RUNNER_TEMP/tmux/bin" >> "$GITHUB_PATH"
