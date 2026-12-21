@@ -198,6 +198,22 @@ def install(original: Server) -> None:
         server.publish(schedule.launch(server))
 
 
+def missing_monitors(server: Server, sessions: list[str]) -> list[str]:
+    expected = schedule.dispatch(server, True)
+    missing = []
+    for sid in sessions:
+        try:
+            registrations = server.call("show-hooks", "-B", "-t", sid).splitlines()
+            hooks = server.call("show-hooks", "-t", sid).splitlines()
+            if (schedule.WATCH in registrations and any(h.startswith("@am_watch ") for h in hooks)
+                    and server.call("show", "-qv", "-t", sid, "@am_watch") == expected):
+                continue
+        except TmuxError:
+            pass
+        missing.append(sid)
+    return missing
+
+
 def doctor(server: Server) -> str:
     import subprocess
     data = manifest(server)
@@ -206,15 +222,21 @@ def doctor(server: Server) -> str:
     backend, stamp = server.call("display", "-p", "#{@am_backend}:#{@am_last_scan}").split(":")
     age = int(time.time()) - int(stamp) if stamp.isdigit() else None
     installed = bindings(server)
-    keys = sum(installed.get(key) == value for key, value in data.get("keys", {}).items())
+    expected = data.get("keys", {})
+    keys = sum(installed.get(key) == value for key, value in expected.items())
+    expected_hooks = sum(map(len, data.get("hooks", {}).values()))
     hooks = len(owned_hooks(server, data.get("hooks", {}), server.epoch))
     lines = [f"client {version}, server {server.version}, backend {backend or 'disabled'}",
-             f"{keys} keys, {hooks} hooks",
+             f"{keys}/{len(expected)} keys, {hooks}/{expected_hooks} hooks",
              f"last scan {age}s ago" if age is not None else "no successful scan"]
+    if keys != len(expected) or hooks != expected_hooks:
+        lines.append("missing bindings or hooks, check for conflicts and reload the monitor")
     if backend == "monitor":
-        sessions = server.call("list-sessions", "-F", "#{@am_watch}").split("\n")
-        count = sum(server.epoch in line for line in sessions)
-        lines.append(f"{count}/{len(sessions)} session monitors")
+        sessions = server.call("list-sessions", "-F", "#{session_id}").splitlines()
+        missing = missing_monitors(server, sessions)
+        lines.append(f"{len(sessions) - len(missing)}/{len(sessions)} session monitors")
+        if missing:
+            lines.append(f"missing or stale monitor on {', '.join(missing)}, reload the monitor")
     elif backend == "poll":
         lines.append("monitor hooks or generation unavailable, polling every 2s")
     ticket = server.call("show", "-sqv", "@am_periodic")

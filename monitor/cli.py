@@ -15,9 +15,9 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--server", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--epoch", help=argparse.SUPPRESS)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("install", "disable", "doctor"):
+    for name in ("install", "disable", "worker"):
         commands.add_parser(name)
-    commands.add_parser("worker")
+    commands.add_parser("doctor").add_argument("--probe", action="store_true")
     panel = commands.add_parser("panel")
     panel.add_argument("session", type=int)
     panel.add_argument("nonce")
@@ -79,6 +79,12 @@ def report(server: Server, args: argparse.Namespace) -> None:
 def main() -> int:
     args = arguments()
     try:
+        if args.command == "doctor" and args.probe:
+            if args.socket:
+                raise TmuxError("doctor --probe uses an isolated server, omit -S")
+            from .probe import probe
+            print(probe())
+            return 0
         server = Server.connect(args.socket)
         if args.server is not None and (server.pid != args.server or server.epoch != args.epoch):
             return 0

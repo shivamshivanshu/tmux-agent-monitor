@@ -1,0 +1,62 @@
+name: Test tmux compatibility
+'on': [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        tmux: ['3.7b', '3.8', '3.8a']
+        include:
+          - os: ubuntu-latest
+            python: '3.9'
+          - os: macos-latest
+            python: '3.13'
+    env:
+      TMPDIR: /tmp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Prepare build dependencies
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            brew install autoconf automake bison libevent ncurses pkgconf
+            echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+            echo "PKG_CONFIG_PATH=$(brew --prefix libevent)/lib/pkgconfig:$(brew --prefix ncurses)/lib/pkgconfig" >> "$GITHUB_ENV"
+          elif ! pkg-config --exists libevent; then
+            git clone --depth=1 --branch release-2.1.12-stable https://github.com/libevent/libevent.git "$RUNNER_TEMP/libevent"
+            cd "$RUNNER_TEMP/libevent"
+            sh autogen.sh
+            ./configure --prefix="$RUNNER_TEMP/deps" --disable-shared --disable-openssl --disable-samples --disable-libevent-regress
+            make -j2 install
+            echo "PKG_CONFIG_PATH=$RUNNER_TEMP/deps/lib/pkgconfig" >> "$GITHUB_ENV"
+          fi
+      - name: Build tmux
+        run: |
+          git clone --depth=1 --branch "${{ matrix.tmux }}" https://github.com/tmux/tmux.git "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          sh autogen.sh
+          ./configure --prefix="$RUNNER_TEMP/tmux" --disable-debug
+          make -j2
+          make install
+          echo "$RUNNER_TEMP/tmux/bin" >> "$GITHUB_PATH"
+      - name: Prepare integration fixtures
+        run: |
+          git clone --depth=1 https://github.com/tmux-plugins/tpm.git "$HOME/.tmux/plugins/tpm"
+          git clone --depth=1 https://github.com/tmux-plugins/tmux-resurrect.git "$RUNNER_TEMP/resurrect"
+          echo "AM_RESURRECT_PLUGIN=$RUNNER_TEMP/resurrect" >> "$GITHUB_ENV"
+      - name: Exercise the selected tmux
+        run: |
+          test "$(tmux -V)" = 'tmux ${{ matrix.tmux }}'
+          sh -n agent-monitor.tmux
+          bin/agent-monitor doctor --probe
+          python3 -m unittest discover -s tests -t .
