@@ -36,9 +36,8 @@ class SidebarTest(TmuxTest):
         return dict(pairs)
 
     def opened(self, window: str = "@0") -> str:
-        eventually(lambda: window in self.sides())
-        pane = self.sides()[window]
-        eventually(lambda: "Agents" in self.s.run("capture-pane", "-pt", pane))
+        pane = eventually(lambda: self.sides().get(window, ""))
+        self.s.capture_until(pane, "Agents")
         return pane
 
     def toggle(self) -> str:
@@ -231,7 +230,6 @@ class SidebarTest(TmuxTest):
         self.assertNotEqual(self.opened("@1"), first)
         self.assertEqual(self.s.run("list-windows", "-F", "#{window_id}"), "@1")
         self.s.run("kill-pane", "-t", "%1")
-        self.c.read(0.5)
         eventually(lambda: self.c.proc.poll() is not None)
 
     def test_ambiguous_input_then_help_edit_and_close(self) -> None:

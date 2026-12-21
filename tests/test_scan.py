@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 import signal
-import time
 
 from monitor import inventory, process
 from monitor.model import Identity
@@ -39,7 +38,7 @@ class ScanTest(TmuxTest):
 
     def test_auto_detect_after_first_tick_and_follow(self) -> None:
         self.s.cli("install")
-        time.sleep(1.6)
+        self.s.wait_for_bootstrap()
         frame = self.s.agent("codex", WAIT)
         mark = lambda: self.s.run("display", "-p", "#{@am_mark}")
         eventually(lambda: mark() == "W")

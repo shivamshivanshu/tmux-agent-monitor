@@ -45,9 +45,8 @@ class SaveTest(unittest.TestCase):
             side = sidebar.Launch.parse(session, s.run("show", "-sqv", sidebar.option(session)))
             return side.pane if side and side.pane != previous else ""
 
-        eventually(current, 12)
-        pane = current()
-        eventually(lambda: "Agents" in s.run("capture-pane", "-pt", pane))
+        pane = eventually(current, 12)
+        s.capture_until(pane, "Agents")
         return pane
 
     def open(self, s: Scratch) -> tuple[Terminal, str]:

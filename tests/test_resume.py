@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import time
@@ -70,17 +69,11 @@ class Fixture(unittest.TestCase):
         self.server = Server.connect(self.s.socket)
 
     def agent(self, kind: str = "codex", pane: str = "%0", cwd: Path | None = None) -> None:
-        command = shlex.join(["cd", str(cwd or self.s.home)]) + " && stty -echo && exec " + kind
-        self.s.run("respawn-pane", "-kt", pane, command)
-        eventually(lambda: "synthetic" in self.s.run("capture-pane", "-pt", pane))
+        self.s.respawn_agent(pane, kind, ready="synthetic", cwd=cwd)
 
     def hook(self, session: object, route: str = "capture", pane: str = "%0") -> None:
-        done = self.s.home / (pane + ".done")
-        done.unlink(missing_ok=True)
         event = {"busy": "UserPromptSubmit", "capture": "SessionStart", "clear": "SessionEnd"}[route]
-        self.s.run("send-keys", "-t", pane, "-l", json.dumps([route, event, session]))
-        self.s.run("send-keys", "-t", pane, "Enter")
-        eventually(done.exists)
+        eventually(self.s.dispatch(pane, json.dumps([route, event, session])).exists)
 
     def latest(self) -> resume.Snapshot:
         snap = resume.read(resume.path()).latest
@@ -182,9 +175,9 @@ class Manual(Fixture):
         client = self.s.attach()
         for index in (0, 1):
             client.send(b"\x02G")
-            eventually(lambda: b"No matching agents" in client.read())
+            client.read_until(b"No matching agents")
             client.send(b"r")
-            eventually(lambda: b"Saved chats" in client.read())
+            client.read_until(b"Saved chats")
             client.send(b"j" * index + b"\r")
             eventually(lambda: len(self.calls.read_text().splitlines()) == index + 1)
             eventually(lambda: self.s.run("display", "-p", "#{pane_current_command}") == "sh")
@@ -428,8 +421,8 @@ class Protected(Fixture):
         slow.chmod(0o700)
         with patch.dict(os.environ, self.s.env), patch.object(resume, "LAUNCH", str(slow)):
             self.assertEqual(restore.restore(self.server, False), 0)
-        eventually(self.panel)
-        self.assertEqual(self.s.run("display", "-pt", self.panel(), "#{pane_left}"), "0")
+        side = eventually(self.panel)
+        self.assertEqual(self.s.run("display", "-pt", side, "#{pane_left}"), "0")
         self.assertFalse(self.calls.read_text())
         (self.s.home / "go").touch()
         eventually(lambda: self.calls.read_text())

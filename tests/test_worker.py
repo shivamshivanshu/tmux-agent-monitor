@@ -29,15 +29,14 @@ class WorkerTest(TmuxTest):
     def install(self) -> tuple[Server, int, int]:
         self.s.cli("install")
         server = Server.connect(self.s.socket)
-        eventually(lambda: self.option("last_scan") and not self.option("follow"))
+        self.s.wait_for_bootstrap()
         worker = int(self.option("worker"))
 
         def waiters() -> list[int]:
             return [pid for pid, (parent, command) in processes().items()
                     if parent == worker and f"wait-for am-{server.epoch}" in command]
 
-        eventually(waiters)
-        waiter, = waiters()
+        waiter, = eventually(waiters)
         return server, worker, waiter
 
     def kill_worker(self, server: Server, pid: int) -> None:

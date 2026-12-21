@@ -18,6 +18,7 @@ class LabelTest(TmuxTest):
         for value in (text, ""):
             c.send(b"\x02N")
             eventually(lambda: "@am_picker_" in self.s.run("show", "-s"))
+            c.read_until(b"Name:")
             c.send(value.encode() + b"\r")
             eventually(lambda: "@am_picker_" not in self.s.run("show", "-s"))
             self.s.cli("install")
@@ -25,19 +26,19 @@ class LabelTest(TmuxTest):
             self.assertEqual(bool(token), bool(value))
             self.assertNotIn(text, self.s.cli("list", "--json"))
             if value:
-                self.assertIn(value, c.read(0.1).decode(errors="replace") + self.open_list(c))
+                c.send(b"\x02G")
+                eventually(lambda: "@am_picker_" in self.s.run("show", "-s"))
+                screen = c.read_until(b"j/k  Enter")
+                _, title, rows = screen.rpartition(b"Agents")
+                self.assertTrue(title)
+                self.assertNotIn(b"Name:", rows)
+                self.assertIn(value.encode(), rows)
+                c.send(b"q")
+                eventually(lambda: "@am_picker_" not in self.s.run("show", "-s"))
         self.assertFalse((self.s.home / "BAD").exists())
         self.assertEqual(labels.clip("界" * 28, 48), "界" * 24)
         self.assertEqual(labels.ellipsize("a\u0301界bc", 4), "a\u0301界…")
         self.assertEqual(labels.ellipsize("a\u0301界bc", 5), "a\u0301界bc")
-
-    def open_list(self, client) -> str:
-        client.send(b"\x02G")
-        eventually(lambda: "@am_picker_" in self.s.run("show", "-s"))
-        screen = client.read(0.4)
-        client.send(b"q")
-        eventually(lambda: "@am_picker_" not in self.s.run("show", "-s"))
-        return screen.decode(errors="replace")
 
     def test_session_selects_first_arrival_and_refreshes_renamed_group(self) -> None:
         self.s.cli("install")

@@ -13,18 +13,20 @@ import termios
 import time
 import unittest
 from pathlib import Path
-from typing import Callable
+from typing import Callable, TypeVar
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "bin/agent-monitor"
+T = TypeVar("T")
 
 
-def eventually(check: Callable[[], object], timeout: float = 4) -> None:
+def eventually(check: Callable[[], T], timeout: float = 4) -> T:
     end = time.monotonic() + timeout
-    while not check():
+    while not (value := check()):
         if time.monotonic() >= end:
-            raise AssertionError("condition did not become true")
+            raise AssertionError(f"{check!r} still returned {value!r} after {timeout:g}s")
         time.sleep(0.04)
+    return value
 
 
 class Terminal:
@@ -37,9 +39,8 @@ class Terminal:
             stderr=slave, env=server.env, start_new_session=True,
         )
         os.close(slave)
-        self.read()
 
-    def read(self, timeout: float = 0.1) -> bytes:
+    def read(self, timeout: float = 0.1, *, until: bytes = b"") -> bytes:
         output = bytearray()
         deadline = time.monotonic() + timeout
         while select.select([self.master], [], [], max(0, deadline - time.monotonic()))[0]:
@@ -50,9 +51,18 @@ class Terminal:
             if not chunk:
                 break
             output.extend(chunk)
+            if until:
+                if until in output:
+                    return bytes(output)
+                del output[:-65536]
             if time.monotonic() > deadline:
                 break
+        if until:
+            raise AssertionError(f"Missing {until!r} within {timeout:g}s, tail {bytes(output[-256:])!r}")
         return bytes(output)
+
+    def read_until(self, marker: bytes, timeout: float = 4) -> bytes:
+        return self.read(timeout, until=marker)
 
     def send(self, data: bytes) -> None:
         os.write(self.master, data)
@@ -92,7 +102,31 @@ class Scratch:
     def attach(self, session: str = "first") -> Terminal:
         client = Terminal(self, session)
         self.clients.append(client)
+        eventually(lambda: client.name in self.run("list-clients", "-F", "#{client_name}").splitlines())
         return client
+
+    def wait_for_bootstrap(self) -> None:
+        status = "#{?@am_last_scan,scanned,}:#{?@am_due,armed,}:#{@am_follow}:#{@am_queued}"
+        eventually(lambda: self.run("display", "-p", status) == "scanned:armed::")
+
+    def capture_until(self, pane: str, *markers: str) -> str:
+        def matching() -> str:
+            screen = self.run("capture-pane", "-pt", pane)
+            return screen if all(marker in screen for marker in markers) else ""
+
+        return eventually(matching)
+
+    def respawn_agent(self, pane: str, *args: str, ready: str, cwd: Path | None = None) -> None:
+        command = shlex.join(["cd", str(cwd or self.home)]) + " && stty -echo && exec " + shlex.join(args)
+        self.run("respawn-pane", "-kt", pane, command)
+        self.capture_until(pane, ready)
+
+    def dispatch(self, pane: str, command: str) -> Path:
+        done = self.home / (pane + ".done")
+        done.unlink(missing_ok=True)
+        self.run("send-keys", "-t", pane, "-l", command)
+        self.run("send-keys", "-t", pane, "Enter")
+        return done
 
     def agent(self, kind: str, screen: str, target: str = "%0") -> Path:
         executable = self.home / kind
@@ -102,7 +136,7 @@ class Scratch:
         frame.write_text(screen)
         self.run("respawn-pane", "-k", "-t", target,
                  "exec " + shlex.join([str(executable), str(frame)]))
-        eventually(lambda: screen.splitlines()[0] in self.run("capture-pane", "-pt", target))
+        self.capture_until(target, screen.splitlines()[0])
         return frame
 
     def close(self) -> None:

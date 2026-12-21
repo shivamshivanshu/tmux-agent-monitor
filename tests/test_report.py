@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import json
 import os
-import shlex
 import sys
 import time
 import unittest
@@ -243,18 +242,12 @@ class Delivery(TmuxTest):
     def agent(self, kind: str = "codex", pane: str = "%0") -> None:
         script = self.s.home / kind
         script.write_text(AGENT)
-        command = "cd \"$HOME\" && stty -echo && exec " + shlex.join([sys.executable, str(script)])
-        self.s.run("respawn-pane", "-kt", pane, command)
-        eventually(lambda: "fixture" in self.s.run("capture-pane", "-pt", pane))
+        self.s.respawn_agent(pane, sys.executable, str(script), ready="fixture")
 
     def launch(self, event: str, pane: str = "%0", agent: str = "codex", prefix: str = "") -> Path:
-        done = self.s.home / (pane + ".done")
-        done.unlink(missing_ok=True)
         code = (f"import sys; sys.path.insert(0, {str(ROOT)!r}); from monitor.report import submit; "
                 f"submit({agent!r}, {event!r}, 'private session', 'private turn')")
-        self.s.run("send-keys", "-t", pane, "-l", prefix + code)
-        self.s.run("send-keys", "-t", pane, "Enter")
-        return done
+        return self.s.dispatch(pane, prefix + code)
 
     def send(self, event: str, pane: str = "%0", agent: str = "codex") -> None:
         eventually(self.launch(event, pane, agent).exists)
@@ -356,8 +349,7 @@ class Delivery(TmuxTest):
             self.assertEqual(stats.deferred, 1)
             self.assertEqual(self.get("cursor"), "%1")
             self.assertEqual(self.get("mark"), "R")
-            eventually(lambda: self.get("inbox"))
-            latest = codec.decode_hint(self.get("inbox"))
+            latest = codec.decode_hint(eventually(lambda: self.get("inbox")))
             self.assertEqual(latest.event, Event.STOP)
         eventually(lambda: self.get("D") == "1")
         self.assertFalse(self.get("inbox"))

@@ -352,9 +352,9 @@ class PublisherTest(TmuxTest):
                 def name() -> str:
                     return self.s.run("list-clients", "-f", "#{client_control_mode}", "-F", "#{client_name}")
 
-                eventually(name)
+                control_name = eventually(name)
                 with self.assertRaises(TmuxError):
-                    wezterm.configure(self.server, "summary", name())
+                    wezterm.configure(self.server, "summary", control_name)
             finally:
                 control.terminate()
                 control.communicate(timeout=3)

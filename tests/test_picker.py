@@ -30,28 +30,24 @@ class PickerTest(TmuxTest):
         width = int(self.s.run("display", "-pt", pane, "#{pane_width}"))
         self.s.run("respawn-pane", "-kt", pane,
                    f"printf '\\033[8;{width - 26}Hvisible-pane'; exec sleep 600")
-        eventually(lambda: "visible-pane" in self.s.run("capture-pane", "-pt", pane))
-        self.c.read()
+        self.c.read_until(b"visible-pane")
 
     def overlay(self) -> bool:
         return "@am_picker_" in self.s.run("show", "-s")
 
+    def popup(self, chord: bytes, marker: bytes = b"Agents") -> bytes:
+        self.c.send(chord)
+        eventually(self.overlay)
+        return self.c.read_until(marker)
+
     def wait_for_dismissal(self) -> None:
-        screen = bytearray()
-
-        def pane_redrawn() -> bool:
-            screen.extend(self.c.read(0.04))
-            return b"visible-pane" in screen
-
-        eventually(pane_redrawn)
+        self.c.read_until(b"visible-pane")
         self.assertFalse(self.overlay())
         self.assertEqual(clients(self.server)[0].pane, "%0")
 
     def toggle(self, chord: bytes) -> None:
         original = self.s.run("display", "-pt", "%0", "#{window_layout} #{window_zoomed_flag}")
-        self.c.send(chord)
-        eventually(self.overlay)
-        self.assertIn(b"Agents", self.c.read(0.35))
+        self.popup(chord)
         self.c.send(b"/code" + chord)
         self.wait_for_dismissal()
         self.assertEqual(self.s.run("display", "-pt", "%0", "#{window_layout} #{window_zoomed_flag}"), original)
@@ -61,12 +57,9 @@ class PickerTest(TmuxTest):
         self.place_marker_under_panel("%1")
         width = int(self.s.run("display", "-p", "#{client_width}"))
         self.assertLess(int(self.s.run("display", "-pt", "%0", "#{pane_width}")), width)
-        self.c.send(b"\x02B")
-        eventually(self.overlay)
-        screen = self.c.read(0.35)
+        screen = self.popup(b"\x02B")
         first_inner_column = width - 34 + 2
-        self.assertTrue(f"\x1b[2;{first_inner_column}H".encode() in screen)
-        self.assertTrue(b"Agents" in screen)
+        self.assertIn(f"\x1b[2;{first_inner_column}H".encode(), screen)
         self.c.send(b"\x02B")
         self.wait_for_dismissal()
 
@@ -84,7 +77,8 @@ class PickerTest(TmuxTest):
     def prepare_mouse_list(self) -> None:
         self.s.run("set", "-g", "mouse", "on")
         self.s.agent("codex", IDLE, "%0")
-        self.s.agent("codex", WORK, "%1")
+        # The top row is visible before the popup releases input. Row 7, column 91 is under both popups.
+        self.s.agent("codex", "work" + "\n" * 6 + " " * 90 + "visible-work\n" + WORK, "%1")
         self.s.cli("scan")
 
     def test_mouse_click_jumps_in_both_popups(self) -> None:
@@ -92,21 +86,17 @@ class PickerTest(TmuxTest):
         self.prepare_mouse_list()
         for chord, x, y in ((b"\x0aB", 90, 4), (b"\x0aG", 26, 7)):
             with self.subTest(chord=chord):
-                self.c.send(chord)
-                eventually(self.overlay)
-                self.assertIn(b"RUN", self.c.read(0.4))
+                self.popup(chord, b"RUN")
                 self.c.send(f"\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m".encode())
                 eventually(lambda: not self.overlay())
-                eventually(lambda: b"Working" in self.c.read(0.1))
+                self.c.read_until(b"visible-work")
                 self.assertEqual(clients(self.server)[0].pane, "%1")
                 self.c.send(b"\x0aQ")
                 eventually(lambda: clients(self.server)[0].pane == "%0")
 
     def test_popup_wheel_moves_selection_before_enter(self) -> None:
         self.prepare_mouse_list()
-        self.c.send(b"\x02G")
-        eventually(self.overlay)
-        self.assertIn(b"RUN", self.c.read(0.4))
+        self.popup(b"\x02G", b"RUN")
         self.c.send(b"\x1b[<65;26;7M\r")
         eventually(lambda: not self.overlay())
         self.assertEqual(clients(self.server)[0].pane, "%1")
@@ -146,12 +136,12 @@ class PickerTest(TmuxTest):
             return self.s.run("capture-pane", "-pt", "%3")
 
         eventually(lambda: self.s.run("display", "-p", "#{window_panes}") == "3")
-        eventually(lambda: "Waiting for approval" in view() and "RUN" in view())
+        self.s.capture_until("%3", "Waiting for approval", "RUN")
         self.c.send(b"\x1b[<65;91;2M")
         eventually(lambda: "Waiting for approval" not in view())
         self.assertEqual(self.s.run("display", "-p", "#{pane_id}"), "%0")
         self.c.send(b"\x1b[<64;91;2M")
-        eventually(lambda: "Waiting for approval" in view())
+        self.s.capture_until("%3", "Waiting for approval")
         self.assertEqual(self.s.run("display", "-p", "#{pane_id}"), "%0")
         self.c.send(b"\x1b[<0;91;3M\x1b[<0;91;3m")
         eventually(lambda: self.s.run("display", "-p", "#{pane_id}") == "%1")
@@ -161,14 +151,11 @@ class PickerTest(TmuxTest):
 
     def test_attention_in_both_popups(self) -> None:
         for chord in (b"\x02B", b"\x02G"):
-            self.c.send(chord)
-            eventually(self.overlay)
-            screen = self.c.read(0.35)
-            self.assertIn(b"Waiting for approval", screen)
+            screen = self.popup(chord, b"Waiting for approval")
             if chord == b"\x02G":
                 self.assertIn(b"approval", screen.split(b"Waiting")[0])
             self.c.send(b"a")
-            self.assertIn(b"WAIT+DONE", self.c.read(0.35))
+            self.c.read_until(b"WAIT+DONE")
             self.c.send(b"q")
             self.wait_for_dismissal()
 
@@ -180,7 +167,7 @@ class PickerTest(TmuxTest):
         panel.refresh()
         pane = panel.selected.row.ref.pane
         (self.s.home / pane).write_text(WORK)
-        eventually(lambda: "Working" in self.s.run("capture-pane", "-pt", pane))
+        self.s.capture_until(pane, "Working")
         self.s.cli("scan")
         self.assertEqual(self.s.run("display", "-pt", pane, "#{@am_mark}"), "R")
         self.assertFalse(navigate.jump(self.server, panel.client, panel.selected.row, attention_only=True))
@@ -209,14 +196,9 @@ class PickerTest(TmuxTest):
         def panel() -> str:
             return self.s.run("list-panes", "-f", "#{m:* panel *,#{pane_start_command}}", "-F", "#{pane_id}")
 
-        eventually(panel)
-        side = panel()
+        side = eventually(panel)
 
-        def view() -> str:
-            return self.s.run("capture-pane", "-pt", side)
-
-        eventually(lambda: "a界" in view())
-        rows = view().splitlines()[1:3]
+        rows = self.s.capture_until(side, "a界").splitlines()[1:3]
         for sid in ("$0", "$1"):
             self.assertIn(f"{sid}:0.0 a界", "\n".join(rows))
         for row in rows:
@@ -226,19 +208,19 @@ class PickerTest(TmuxTest):
         self.assertRegex(self.s.run("capture-pane", "-ept", side), r"38;5;203")
         self.s.run("select-pane", "-t", side)
         self.c.send(b"?")
-        eventually(lambda: "toggle WAIT + DONE" in view())
+        self.s.capture_until(side, "toggle WAIT + DONE")
         self.c.send(b"?a\t/a\r")
-        eventually(lambda: "WAIT+DONE" in view() and "W1" in view() and "a界" in view())
+        self.s.capture_until(side, "WAIT+DONE", "W1", "a界")
         self.c.send(b"na")
-        eventually(lambda: "Name: a" in view() and "WAIT+DONE" in view())
+        self.s.capture_until(side, "Name: a", "WAIT+DONE")
         self.c.send(b"\x1b")
-        eventually(lambda: "Name:" not in view())
+        eventually(lambda: "Name:" not in self.s.run("capture-pane", "-pt", side))
         self.c.send(b"va")
-        eventually(lambda: "WAIT+DONE  Preview" in view())
+        self.s.capture_until(side, "WAIT+DONE  Preview")
         self.c.send(b"q/zz\r")
-        eventually(lambda: "No matching WAIT or DONE" in view())
+        self.s.capture_until(side, "No matching WAIT or DONE")
         self.c.send(b"a")
-        eventually(lambda: "No matching agents" in view())
+        self.s.capture_until(side, "No matching agents")
 
     def test_reordering_done_and_monochrome_unknown_detail(self) -> None:
         panel = picker.Picker(self.server, clients(self.server)[0], "session")
@@ -302,17 +284,12 @@ class PickerTest(TmuxTest):
         preview.assert_called_once()
 
     def test_peek_cancel_and_disable(self) -> None:
-        self.c.send(b"\x02V")
-        eventually(self.overlay)
-        self.assertTrue(b"following command" in self.c.read(0.4))
+        self.popup(b"\x02V", b"following command")
         self.c.send(b"\x1b")
         self.wait_for_dismissal()
-        self.c.send(b"\x02G")
-        eventually(self.overlay)
+        self.popup(b"\x02G")
         self.s.cli("disable")
-        time.sleep(0.7)
-        self.assertFalse(self.overlay())
-        self.assertEqual(clients(self.server)[0].pane, "%0")
+        self.wait_for_dismissal()
 
     def test_side_popup_left_and_invalid_position_falls_back_to_right(self) -> None:
         self.s.run("set", "-g", "@agent-monitor-side-width", "50")
@@ -321,12 +298,8 @@ class PickerTest(TmuxTest):
             self.s.run("set", "-g", "@agent-monitor-side-position", position)
             self.s.cli("install")
             self.assertEqual("invalid @agent-monitor-side-position" in self.s.cli("doctor"), position == "center")
-            self.c.read()
-            self.c.send(b"\x02B")
-            eventually(self.overlay)
-            screen = self.c.read(0.35)
+            screen = self.popup(b"\x02B")
             self.assertIn(f"\x1b[2;{first_column}H".encode(), screen)
-            self.assertIn(b"Agents", screen)
             self.c.send(b"q")
             eventually(lambda: not self.overlay())
             self.assertEqual(clients(self.server)[0].pane, "%0")
