@@ -153,9 +153,7 @@ def interactive(server: Server, args: argparse.Namespace) -> None:
         back(server, client)
     elif args.command == "jump":
         row = choose(inventory.rows(server), client, args.action)
-        if row:
-            jump(server, client, row)
-        else:
+        if not row or not jump(server, client, row, attention_only=args.action == "attention"):
             message(server, client, "No matching agents")
     else:
         from .picker import run

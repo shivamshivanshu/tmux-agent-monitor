@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import os
 import subprocess
+from argparse import Namespace
+from unittest.mock import patch
 
+from monitor import inventory, navigate
 from monitor.inventory import clients
 from monitor.tmux import Server
-from tests.support import CLAUDE, CLI, WAIT, Scratch, TmuxTest, eventually
+from tests.support import CLAUDE, CLI, WAIT, WORK, Scratch, TmuxTest, eventually
 
 
 class NavigationTest(TmuxTest):
@@ -30,6 +33,25 @@ class NavigationTest(TmuxTest):
         self.client.send(b"\x02Q")
         eventually(lambda: "@am_origin_" not in self.s.run("show", "-s"))
         self.assertEqual({c.name: c.pane for c in clients(self.server)}[self.client.name], "%1")
+
+    def test_attention_rechecks_state_before_switching(self) -> None:
+        client, = clients(self.server)
+        target = "%1"
+        waiting = [row for row in inventory.rows(self.server) if row.ref.pane == target]
+        self.assertEqual(waiting[0].state.mark, "W")
+        (self.s.home / target).write_text(WORK)
+        eventually(lambda: "Working" in self.s.run("capture-pane", "-pt", target))
+        self.s.cli("scan")
+        self.assertEqual(self.s.run("display", "-pt", target, "#{@am_mark}"), "R")
+        args = Namespace(command="jump", action="attention", client=client.name, source=None)
+        origin = "@am_origin_" + client.key
+        for saved in ("", "existing"):
+            if saved:
+                self.s.run("set", "-s", origin, saved)
+            with patch.object(inventory, "rows", return_value=waiting):
+                navigate.interactive(self.server, args)
+            self.assertEqual(clients(self.server)[0].target, client.target)
+            self.assertEqual(self.s.run("show", "-sqv", origin), saved)
 
     def test_cross_server_and_ambiguous_invocation(self) -> None:
         other = Scratch()
