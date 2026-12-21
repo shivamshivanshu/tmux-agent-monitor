@@ -35,7 +35,7 @@ class HookTest(unittest.TestCase):
 import json
 from pathlib import Path
 
-def submit(agent, event, session, turn, reason):
+def submit(agent, event, session, turn, reason, *, top_level):
     with (Path.home() / 'calls').open('a') as out:
         print(json.dumps([agent, event, session, turn, reason]), file=out)
     raise RuntimeError('simulate a failed report')
@@ -64,7 +64,7 @@ def submit(agent, event, session, turn, reason):
         self.output["TMUX_AGENT_MONITOR_DIR"] = str(self.root)
         for agent, request, osc in (("claude", ASK, CLAUDE_OSC), ("codex", PERMISSION, CODEX_OSC)):
             hooks = self.registrations(agent)
-            self.assertEqual(set(hooks), {"UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd",
+            self.assertEqual(set(hooks), {"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd",
                                           request["hook_event_name"]})
             for event, groups in hooks.items():
                 with self.subTest(agent=agent, event=event):
@@ -104,6 +104,13 @@ def submit(agent, event, session, turn, reason):
         first.mkdir(parents=True)
         self.invoke(["sh", "-c", command], {"hook_event_name": "Stop"}, self.output)
         self.assertEqual(self.calls.read_text(), "")
+
+    def test_agent_metadata_preserves_toasts_and_excludes_nested_capture(self) -> None:
+        stdout = self.invoke([str(self.entry)], dict(ASK, agent_type="worker"), self.output)
+        self.assertEqual(json.loads(stdout), {"terminalSequence": CLAUDE_OSC.decode()})
+        self.assertIn("Notification", self.calls.read_text())
+        nested = parse(["busy"], b'{"hook_event_name":"UserPromptSubmit","agent_id":"child"}')
+        self.assertFalse(nested.top_level)
 
     def test_legacy_request_toasts_without_reporting(self) -> None:
         stdout = self.invoke(["python3", str(self.entry)], {"message": "Approve?"}, self.output)

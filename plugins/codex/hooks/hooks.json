@@ -1,5 +1,6 @@
 {
   "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/dispatch.sh\" --agent codex capture", "timeout": 5}]}],
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/dispatch.sh\" --agent codex busy", "timeout": 5}]}],
     "PostToolUse": [{"hooks": [{"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/dispatch.sh\" --agent codex busy", "timeout": 5}]}],
     "PermissionRequest": [{"hooks": [{"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/dispatch.sh\" --agent codex", "timeout": 5}]}],

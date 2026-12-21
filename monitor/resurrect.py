@@ -10,12 +10,15 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import inventory, schedule, sidebar
+from . import inventory, resume, schedule, sidebar
 from .tmux import Server, TmuxError
 
 WRAPPER = Path(schedule.CLI).with_name("agent-monitor-resurrect")
 MANUAL = shlex.quote(str(WRAPPER)).replace("#", "##")
 OPTION = "@resurrect-save-script-path"
+RESTORE = WRAPPER.with_name("agent-monitor-restore")
+RESTORE_KEY = shlex.quote(str(RESTORE)).replace("#", "##") + " --manual"
+RESTORE_OPTION = "@resurrect-restore-script-path"
 Registration = dict[str, list[str]]
 
 
@@ -28,9 +31,9 @@ def supported(script: Path) -> bool:
             and executable(script) and executable(WRAPPER) and not script.samefile(WRAPPER))
 
 
-def binding(server: Server) -> str:
+def binding(server: Server, key: str = "C-s") -> str:
     keys = server.call("list-keys", "-T", "prefix")
-    match = re.search(r"^bind-key +-T prefix +C-s +run-shell +(.+)$", keys, re.M)
+    match = re.search(rf"^bind-key +-T prefix +{key} +run-shell +(.+)$", keys, re.M)
     if match:
         try:
             command, = shlex.split(match[1])
@@ -47,17 +50,27 @@ def registration(server: Server) -> Registration:
     result = {"path": [script, str(WRAPPER)]}
     if binding(server) == script:
         result["key"] = [script, MANUAL]
+    if resume.mode(server) == "auto":
+        from .restore import compatible
+        restore_path = Path(script).with_name("restore.sh")
+        if (server.call("show", "-gqv", RESTORE_OPTION) == str(restore_path)
+                and executable(RESTORE) and compatible(restore_path)):
+            result["restore"] = [str(restore_path), str(RESTORE)]
+            if binding(server, "C-r") == str(restore_path):
+                result["manual"] = [str(restore_path), RESTORE_KEY]
     return result
 
 
 def apply(server: Server, entry: Registration, *, undo: bool = False) -> None:
     before, after = (1, 0) if undo else (0, 1)
-    path = entry["path"]
-    if server.call("show", "-gqv", OPTION) == path[before]:
-        server.publish(shlex.join(["set", "-g", OPTION, path[after]]))
-    key = entry.get("key")
-    if key and binding(server) == key[before]:
-        server.publish(shlex.join(["bind-key", "-T", "prefix", "C-s", "run-shell", key[after]]))
+    for field, option in (("path", OPTION), ("restore", RESTORE_OPTION)):
+        path = entry.get(field)
+        if path and server.call("show", "-gqv", option) == path[before]:
+            server.publish(shlex.join(["set", "-g", option, path[after]]))
+    for field, name in (("key", "C-s"), ("manual", "C-r")):
+        key = entry.get(field)
+        if key and binding(server, name) == key[before]:
+            server.publish(shlex.join(["bind-key", "-T", "prefix", name, "run-shell", key[after]]))
 
 
 def diagnose(server: Server, entry: Registration | None) -> list[str]:
@@ -68,10 +81,23 @@ def diagnose(server: Server, entry: Registration | None) -> list[str]:
         lines.append("continuum bypasses save protection, reload the monitor after tmux-resurrect")
     if "key" not in entry or binding(server) != entry["key"][1]:
         lines.append("prefix C-s bypasses save protection, check the manual save binding")
-    return lines or ["save protection active for prefix C-s and continuum"]
+    if not lines:
+        lines.append("save protection active for prefix C-s and continuum")
+    if resume.mode(server) == "auto":
+        from .restore import compatible, compatible_options
+        if "restore" not in entry or not compatible(Path(entry["restore"][0])):
+            lines.append("automatic restore unavailable, check tmux-resurrect version and reload")
+        elif not compatible_options(server):
+            lines.append("automatic restore bypassed, check default-command and restore hooks")
+        else:
+            if "manual" not in entry or binding(server, "C-r") != RESTORE_KEY:
+                lines.append("prefix C-r bypasses automatic restore")
+            if server.call("show", "-gqv", RESTORE_OPTION) != str(RESTORE):
+                lines.append("continuum bypasses automatic restore")
+    return lines
 
 
-def original(server: Server, quiet: bool) -> Path:
+def original(server: Server, quiet: bool, *, restoring: bool = False) -> Path:
     from .install import manifest, setting
 
     data = manifest(server)
@@ -79,6 +105,16 @@ def original(server: Server, quiet: bool) -> Path:
     if (not server.epoch or data.get("epoch") != server.epoch or not entry
             or setting(server, "resurrect", "off") != "on"):
         raise TmuxError("missing save registration")
+    if restoring:
+        script, wrapper = entry["restore"]
+        expected = str(RESTORE) if quiet else RESTORE_KEY
+        current = server.call("show", "-gqv", RESTORE_OPTION) if quiet else binding(server, "C-r")
+        if (wrapper != str(RESTORE) or current != expected or not executable(Path(script))
+                or Path(script) != Path(entry["path"][0]).with_name("restore.sh")
+                or Path(script).samefile(RESTORE)
+                or (not quiet and entry.get("manual") != [script, expected])):
+            raise TmuxError("restore registration changed")
+        return Path(script)
     script, wrapper = entry["path"]
     expected = str(WRAPPER) if quiet else MANUAL
     current = server.call("show", "-gqv", OPTION) if quiet else binding(server)
@@ -188,6 +224,12 @@ def save(server: Server, args: list[str], timeout: float = 90) -> int:
         with server.writer():
             fd = gate.enter_context(server.save_lock())
             script = original(server, bool(args))
+            ticket = ""
+            if resume.mode(server) != "off":
+                try:
+                    ticket = resume.begin(protected=True)
+                except resume.ERRORS:
+                    pass
             active = panels(server)
             focus = remember(server, active)
             gate.callback(recover, server, fd, focus)
@@ -199,7 +241,31 @@ def save(server: Server, args: list[str], timeout: float = 90) -> int:
                 raise TmuxError("incomplete panel removal")
             if not server.current() or script != original(server, bool(args)):
                 raise TmuxError("save registration changed")
-        return run(script, args, fd, timeout)
+        if ticket:
+            from .restore import compatible, directory, layout
+            try:
+                before = resume.collect(server)
+                folder = directory(server)
+                modified = folder.stat().st_mtime_ns if folder.exists() else None
+            except resume.ERRORS:
+                ticket = ""
+        status = run(script, args, fd, timeout)
+        if ticket and not status:
+            try:
+                binding = ""
+                stamp = 0
+                try:
+                    stamp = folder.stat().st_mtime_ns
+                    if (compatible(script.with_name("restore.sh")) and directory(server) == folder
+                            and stamp != modified):
+                        binding = layout(folder, {k: v[1] for k, v in before.panes.items()})
+                except resume.ERRORS:
+                    pass
+                if script == original(server, bool(args)):
+                    resume.publish(server, ticket, before, binding, stamp)
+            except resume.ERRORS:
+                pass
+        return status
 
 
 def main(args: list[str]) -> int:

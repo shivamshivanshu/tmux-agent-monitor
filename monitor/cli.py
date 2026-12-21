@@ -18,6 +18,7 @@ def arguments() -> argparse.Namespace:
     for name in ("install", "disable", "worker"):
         commands.add_parser(name)
     commands.add_parser("doctor").add_argument("--probe", action="store_true")
+    commands.add_parser("resume").add_argument("action", choices=["save", "clear"])
     panel = commands.add_parser("panel")
     panel.add_argument("session", type=int)
     panel.add_argument("nonce")
@@ -85,6 +86,10 @@ def main() -> int:
             from .probe import probe
             print(probe())
             return 0
+        if args.command == "resume" and args.action == "clear":
+            from .resume import clear
+            clear()
+            return 0
         server = Server.connect(args.socket)
         if args.server is not None and (server.pid != args.server or server.epoch != args.epoch):
             return 0
@@ -99,6 +104,9 @@ def main() -> int:
                 print(install.doctor(server))
         elif not server.epoch:
             raise TmuxError("run agent-monitor install first")
+        elif args.command == "resume":
+            from .resume import save
+            print(f"Saved {save(server)} chats")
         elif args.command == "toggle":
             from . import navigate, sidebar
             sidebar.toggle(server, navigate.resolve(server, args.client, args.source))

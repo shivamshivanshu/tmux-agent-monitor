@@ -27,6 +27,8 @@ in your tmux configuration.
 set -g @plugin 'shivamshivanshu/tmux-agent-monitor'
 set -g @agent-monitor-side-mode 'session'
 set -g @agent-monitor-side-position 'right'
+# Optional, requires the agent hooks
+# set -g @agent-monitor-resume 'manual'
 # -----END----- tmux-agent-monitor
 ```
 
@@ -120,6 +122,7 @@ the window needs 115 columns for the sidebar, border and work panes.
 | `@agent-monitor-min-work-width` | `80` | 20–500 work columns, session mode |
 | `@agent-monitor-side-start` | `off` | `on` opens the sidebar in sessions without a prior choice |
 | `@agent-monitor-resurrect` | `off` | `on` hides the sidebar for supported saves |
+| `@agent-monitor-resume` | `off` | `manual` or `auto` enables [exact chat resume](#resume-a-chat) |
 | `@agent-monitor-style` | `auto` | `auto`, `strip` or `off` |
 | `@agent-monitor-summary` | `on` | `off` hides server counts |
 | `@agent-monitor-diagnostics` | `off` | `on` enables scan counters |
@@ -132,6 +135,44 @@ appends a strip. Style `strip` forces the strip. Style `off` disables both
 decorations. Per-window overrides win. Custom formats can use
 `#{?#{m:*W*,#{P:#{@am_mark}}},#[bg=#fb4934]  #[default],}` for a waiting strip.
 The picker, strip and counts use the same per-pane state.
+
+## Resume a chat
+
+This is opt-in. Enable `@agent-monitor-resume manual` and install the
+[agent hooks](#optional-agent-hooks). From the plugin directory inside tmux,
+run `bin/agent-monitor resume save`. Press **prefix + G**, then **r**,
+even if there are no live agents. Select a saved chat with j/k or arrows.
+Escape returns to the live list. Enter opens a new window in your session
+and runs `codex resume UUID` or `claude --resume UUID` in the saved directory.
+The CLI decides whether the chat is still available. A stale selection,
+missing executable, missing directory or CLI exit leaves a login shell.
+
+There is one latest snapshot per user and state directory across servers.
+A [protected save](INSTALL.md#saving-layouts) also replaces it, including
+when it finds zero chats. Choose `auto` to resume in newly created panes on
+a compatible protected restore and restore each session's sidebar choice
+at the currently configured edge. A standalone save makes the snapshot
+manual-only until the next protected save. Invalid modes act like `off`.
+
+The monitor accepts standard UUIDs from top-level `SessionStart` and
+`UserPromptSubmit` events after verifying the foreground agent. A matching
+`SessionEnd` or missing or malformed ID clears the association. An event
+missed entirely can leave the last ID stale. After changing chats or
+reloading the monitor, submit a prompt in each wanted chat before saving.
+Suspended, linked and unverified panes are skipped.
+
+**Privacy.** Enabling resume stores raw UUIDs, working directories, agent
+kinds, session names, pane coordinates, sidebar choices and verification
+metadata in
+`${XDG_STATE_HOME:-$HOME/.local/state}/tmux-agent-monitor/resume.json`.
+Keep this file private. The monitor requires a user-owned 0700 directory
+and 0600 file. It saves no prompts, transcripts, pane titles, commands or
+environment there. The CLI's process arguments expose the UUID. Other
+tools, including tmux-resurrect, can independently save commands and
+scrollback. To stop capture, set the option to `off` and reload. Run
+`bin/agent-monitor resume clear` to erase the snapshot and live associations
+even outside tmux or after disabling the monitor. This leaves CLI histories
+and upstream backups untouched.
 
 ## Optional agent hooks
 
@@ -165,16 +206,20 @@ codex plugin add monitor-hooks@tmux-agent-monitor
 
 Restart the agents. Check `claude plugin details monitor-hooks@tmux-agent-monitor`
 and review and trust the Codex commands in `/hooks`. Recheck after plugin changes.
-Expect five hooks per agent. `UserPromptSubmit` and `PostToolUse` signal work,
+For an existing installation, refresh or reinstall the hook plugins from
+the updated marketplace and restart both agents. Verify **six** hooks per
+agent and recheck Codex trust. `SessionStart` is capture-only for resume.
+`UserPromptSubmit` and `PostToolUse` signal work,
 `Stop` can confirm completion and `SessionEnd` releases a matching session.
-The fifth hook sends one OSC 9 toast for Claude `Notification` of type
+The attention hook sends one OSC 9 toast for Claude `Notification` of type
 `permission_prompt` or `elicitation_dialog`, or Codex `PermissionRequest`.
 Codex requests trigger a screen check because approval can be automatic.
 
 Toasts go directly to the attached tmux client's terminal or to the controlling
 terminal outside tmux. They include the working directory basename and message
-when supplied. A detached session has no toast destination. The monitor stores
-only event metadata and hashed identities from reports. It ignores reports it
+when supplied. A detached session has no toast destination. Status reports store
+only event metadata and hashed identities. [Chat resume](#resume-a-chat)
+adds a separate private file. It ignores reports it
 can't attribute to a live agent and continues sampling the screen.
 
 To roll back to screen detection alone, disable the hook plugin or remove the
@@ -218,7 +263,7 @@ Without hook evidence, two ready observations at least 500 ms apart confirm
 completion. The selected pane of any interactive viewer clears unread outside
 copy mode and this plugin's popups. With focus reporting enabled the client
 must also be focused.
-No monitor state survives a server restart.
+Only the opt-in resume file survives a server restart.
 
 ## Local verification
 

@@ -6,7 +6,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 
-from . import inventory, labels, navigate, schedule
+from . import inventory, labels, navigate, resume, schedule
 from .install import setting
 from .inventory import Client
 from .model import Alias, Phase, Row, WaitReason
@@ -116,6 +116,9 @@ class Picker:
         self.mode = mode
         self.labels = labels.Labels(server)
         self.items: list[Item] = []
+        self.resumable = mode == "wide" and resume.mode(server) != "off"
+        self.saved: resume.Snapshot | None = None
+        self.choice = 0
         self.selected: Item | None = None
         self.first = True
         self.group = False
@@ -200,6 +203,18 @@ class Picker:
                 except curses.error:
                     pass
 
+        if self.saved:
+            line(0, " Saved chats", curses.A_BOLD)
+            size = max(1, height - 2)
+            offset = max(0, self.choice - size + 1)
+            for i, chat in enumerate(self.saved.chats[offset:offset + size], offset):
+                line(i - offset + 1, f" {chat.kind.value:6} {chat.target}  {chat.cwd}",
+                     curses.A_REVERSE if i == self.choice else 0)
+            if not self.saved.chats:
+                line(2, " No saved chats")
+            line(height - 1, " j/k  Enter open  Esc back", curses.A_DIM)
+            win.refresh()
+            return
         subtitle = "Preview" if self.peek else "Sessions" if self.group else "Agents"
         if self.group and self.selected and not self.peek:
             sid = self.selected.alias.session
@@ -234,6 +249,8 @@ class Picker:
             if self.selected and self.selected.detail:
                 line(height - 2, " " + self.selected.detail, curses.A_BOLD)
         footer = " j/k  Enter  ?  Esc"
+        if self.resumable and not self.peek:
+            footer += "  r resume"
         if self.mode == "side":
             footer = f" {self.prefix} {self.side} close   ? help"
         if self.edit:
@@ -251,6 +268,16 @@ class Picker:
                 self.toggle = True
                 return False
         enter = key in ("\n", "\r", curses.KEY_ENTER)
+        if self.saved:
+            if key in ("q", "\x1b"):
+                self.saved = None
+            elif enter and self.saved.chats:
+                resume.open_chat(self.server, self.client, self.saved, self.choice)
+                return True
+            elif self.saved.chats and key in ("j", curses.KEY_DOWN, "k", curses.KEY_UP):
+                delta = 1 if key in ("j", curses.KEY_DOWN) else -1
+                self.choice = (self.choice + delta) % len(self.saved.chats)
+            return False
         if self.edit:
             if enter or key == "\x1b":
                 if enter and self.edit == "name" and self.selected:
@@ -294,7 +321,10 @@ class Picker:
         elif key == "?":
             self.help = True
         elif not self.peek:
-            if key == "a":
+            if key == "r" and self.resumable and resume.mode(self.server) != "off":
+                self.saved = resume.read(resume.path()).latest or resume.Snapshot("", (), {})
+                self.choice = 0
+            elif key == "a":
                 self.attention = not self.attention
                 self.next_read = 0
             elif key == "\t":

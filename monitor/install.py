@@ -9,7 +9,7 @@ import shlex
 import time
 from dataclasses import replace
 
-from . import codec, inventory, render, resurrect, schedule, sidebar
+from . import codec, inventory, render, resume, resurrect, schedule, sidebar
 from .tmux import Server, TmuxError
 
 KEYS = dict(attention="A", side="B", picker="G", next="J", previous="K", peek="V", back="Q", label="N")
@@ -153,7 +153,7 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
     for ref in inventory.read(server) if had_epoch or not reload else ():
         if not reload:
             server.publish(*(f"set -pu -t {ref.pane} @am_{key}"
-                             for key in ("record", "mark", "ignore", "label", "inbox")))
+                             for key in ("record", "mark", "ignore", "label", "inbox", "chat_revision", "launch")))
         else:
             if ref.inbox:
                 server.publish(f"set -pu -t {ref.pane} @am_inbox")
@@ -162,9 +162,11 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
                 token = codec.encode(replace(state, revision=0, redraw=None))
                 server.publish(f"set -p -t {ref.pane} @am_record {token}")
     owned = {"@am_" + k for k in [*COUNTERS, "backend", "follow", "periodic", "queued", "rescue", "worker",
-                                   "session_side", "side_config", "cursor", "clock", "due", "last_scan", "W", "D", "R"]}
+                                   "restoring", "session_side", "side_config", "cursor", "clock", "due", "last_scan", "W", "D", "R"]}
     if not reload or not session_side:
         owned.add("@am_save_views")
+    if not reload:
+        owned.add("@am_resumed")
     options = (line.partition(" ")[0] for line in server.call("show", "-s").splitlines())
     names = [name for name in options if name in owned or re.fullmatch(r"@am_(origin|picker)_\d+_\d+", name)]
     if names:
@@ -285,6 +287,10 @@ def doctor(server: Server) -> str:
     ticket = server.call("show", "-sqv", "@am_periodic")
     if server.epoch and (schedule.expired(ticket) or age is None or age > schedule.stale_after(backend)):
         lines.append("check timer or run scan to repair")
+    mode = resume.mode(server)
+    lines.append("chat resume " + mode)
+    if mode == "auto" and setting(server, "resurrect", "off") != "on":
+        lines.append("automatic restore requires @agent-monitor-resurrect on")
     if setting(server, "resurrect", "off") == "on":
         lines.extend(resurrect.diagnose(server, data.get("resurrect")))
     return "\n".join(lines + data.get("warnings", []))

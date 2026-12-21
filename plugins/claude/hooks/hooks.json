@@ -1,5 +1,6 @@
 {
   "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/dispatch.sh\" --agent claude capture", "timeout": 5}]}],
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/dispatch.sh\" --agent claude busy", "timeout": 5}]}],
     "PostToolUse": [{"hooks": [{"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/dispatch.sh\" --agent claude busy", "timeout": 5}]}],
     "Notification": [{"hooks": [{"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/dispatch.sh\" --agent claude", "timeout": 5}], "matcher": "permission_prompt|elicitation_dialog"}],

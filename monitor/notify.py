@@ -14,17 +14,18 @@ MAX_INPUT = 1 << 20
 MAX_TOAST = 512
 REQUEST = {"claude": Event.NOTIFY, "codex": Event.REQUEST}
 SUBTYPES = {"permission_prompt": WaitReason.PERMISSION, "elicitation_dialog": WaitReason.QUESTION}
-STATES = {"busy": (Event.PROMPT, Event.TOOL), "done": (Event.STOP,), "clear": (Event.END,)}
+STATES = {"capture": ("SessionStart",), "busy": (Event.PROMPT, Event.TOOL), "done": (Event.STOP,), "clear": (Event.END,)}
 
 
 @dataclass(frozen=True)
 class Hook:
     agent: str
     event: str
-    session: str
+    session: str | None
     turn: str
     toast: str
     reason: WaitReason | None = None
+    top_level: bool = True
 
 
 def invalid_constant(_: str) -> None:
@@ -46,8 +47,12 @@ def parse(argv: list[str], raw: bytes) -> Hook | None:
     event = data.get("hook_event_name", "")
     session = data.get("session_id", "")
     turn = data.get("turn_id", "")
-    if not all(isinstance(value, str) for value in (event, session, turn)):
+    if not isinstance(event, str) or not isinstance(turn, str):
         return None
+    if not isinstance(session, str):
+        if event not in ("SessionStart", Event.END, Event.PROMPT):
+            return None
+        session = None
     subtype = data.get("notification_type")
     if "notification_type" in data and (argv or agent != "claude" or not isinstance(subtype, str)
                                         or subtype not in SUBTYPES):
@@ -55,7 +60,8 @@ def parse(argv: list[str], raw: bytes) -> Hook | None:
     if argv:
         if event not in STATES.get(argv[0], ()):
             return None
-        return Hook(agent, event, session, turn, "")
+        nested = any(data.get(key) for key in ("agent_id", "agent_type", "subagent_id"))
+        return Hook(agent, event, session, turn, "", top_level=not nested)
 
     cwd = data.get("cwd", "")
     message = data.get("message", "")
@@ -117,4 +123,4 @@ def main() -> None:
     if hook.event:
         from .report import submit
 
-        submit(hook.agent, hook.event, hook.session, hook.turn, hook.reason)
+        submit(hook.agent, hook.event, hook.session, hook.turn, hook.reason, top_level=hook.top_level)

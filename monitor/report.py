@@ -82,14 +82,17 @@ def merge(prior: PaneState | None, inbox: Hint | None, new: Hint) -> Hint | None
     return replace(new, session=bound_session, turn=bound_turn, opened=bool(inbox and inbox.opened))
 
 
-def submit(agent: str, event: str, session_id: str, turn_id: str, reason: WaitReason | None = None) -> None:
+def submit(agent: str, event: str, session_id: str | None, turn_id: str,
+           reason: WaitReason | None = None, *, top_level: bool = True) -> None:
     revision = time.monotonic_ns()
+    received = time.time_ns()
     pane = os.getenv("TMUX_PANE", "")
     if not re.fullmatch(r"%[0-9]+", pane) or not os.getenv("TMUX"):
         return
     try:
         kind = Kind(agent)
-        action = Event(event)
+        capture_only = event == "SessionStart"
+        action = Event.PROMPT if capture_only else Event(event)
         if (action == Event.SAMPLE or (action == Event.REQUEST and kind != Kind.CODEX)
                 or (action == Event.NOTIFY and kind != Kind.CLAUDE)):
             return
@@ -103,15 +106,26 @@ def submit(agent: str, event: str, session_id: str, turn_id: str, reason: WaitRe
             owner = process.reporter(ref, kind, server.timeout())
             if not owner:
                 return
-            prior = codec.decode(ref.record)
-            inbox = pending(ref.inbox, server.epoch, owner, prior, time.monotonic())
-            new = Hint(server.epoch, owner.fingerprint, kind, revision, action,
-                       digest(session_id), digest(turn_id), reason=reason)
-            hint = merge(prior, inbox, new)
-            commands = [schedule.dispatch(server)]
-            if hint:
-                commands.insert(0, f"set -p -t {pane} @am_inbox {codec.encode_hint(hint)}")
-            if owner == process.reporter(ref, kind, server.timeout()):
+            commands = []
+            if not capture_only and session_id is not None:
+                prior = codec.decode(ref.record)
+                inbox = pending(ref.inbox, server.epoch, owner, prior, time.monotonic())
+                new = Hint(server.epoch, owner.fingerprint, kind, revision, action,
+                           digest(session_id), digest(turn_id), reason=reason)
+                hint = merge(prior, inbox, new)
+                if hint:
+                    commands.append(f"set -p -t {pane} @am_inbox {codec.encode_hint(hint)}")
+                commands.append(schedule.dispatch(server))
+            previous = None
+            if top_level and action in (Event.PROMPT, Event.END):
+                from . import resume
+                previous = resume.previous_revision(server, pane, revision)
+                if previous is not None:
+                    # Fence a failed private write before publishing the status hint.
+                    commands.insert(0, f"set -pt {pane} @am_chat_revision {revision}")
+            if commands and owner == process.reporter(ref, kind, server.timeout()):
                 server.call(*server.pane_write(ref, commands))
+                if previous is not None:
+                    resume.remember(server, ref, owner, revision, previous, received, event, session_id or "")
     except (OSError, ValueError, IndexError, subprocess.SubprocessError, TmuxError):
         return
