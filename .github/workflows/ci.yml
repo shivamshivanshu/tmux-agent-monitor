@@ -10,10 +10,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-24.04, macos-latest]
         tmux: ['3.7b', '3.8', '3.8a']
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             python: '3.9'
           - os: macos-latest
             python: '3.13'
