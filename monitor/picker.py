@@ -7,7 +7,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from . import inventory, labels, navigate, resume, schedule
-from .install import setting
+from .installation import setting
 from .inventory import Client
 from .model import Alias, Phase, Row, WaitReason
 from .saved_chats import SavedChats
