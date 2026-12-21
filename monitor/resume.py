@@ -13,7 +13,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 from . import codec, inventory, navigate, process, schedule, sidebar
 from .model import Event, Identity, Kind, PaneRef
@@ -222,29 +222,34 @@ def conflicts(ref: PaneRef, owner: Identity, epoch: str, live: Live) -> bool:
 
 
 @dataclass(frozen=True)
-class Capture:
-    chats: dict[str, tuple[Chat, int]]
+class Layout:
     panels: dict[str, tuple[str, bool]]
     panes: dict[str, tuple[str, str]]
 
 
-def collect(server: Server) -> Capture:
-    refs = inventory.read(server)
-    owners = process.snapshot(refs)
-    live = read(path()).live
+@dataclass(frozen=True)
+class Capture:
+    layout: Layout
+    chats: dict[str, tuple[Chat, int]]
+
+
+def layout(server: Server, refs: list[PaneRef],
+           visit_chat: Callable[[PaneRef, str, str, str], None] | None = None) -> Layout:
     active = dict(sidebar.entries(server))
-    chats, panels, panes = {}, {}, {}
+    panels, panes = {}, {}
+    fmt = ("#{pane_id}:#{pane_pid}:#{session_id}:#{window_id}:#{window_index}:#{pane_index}"
+           "\t#{session_name}\t#{pane_current_path}")
+    if visit_chat:
+        fmt += "\t#{@am_chat_revision}"
     for ref in refs:
         if ref.dead or len(ref.aliases) != 1:
             continue
         alias, = ref.aliases
-        fmt = "#{pane_id}:#{pane_pid}:#{session_id}:#{window_id}:#{window_index}:#{pane_index}"
         expected = f"{ref.pane}:{ref.root}:{alias.session}:{alias.window}:{alias.index}:{ref.index}"
-        fields = server.call("display", "-pt", ref.pane, fmt +
-                             "\t#{session_name}\t#{pane_current_path}\t#{@am_chat_revision}").split("\t")
-        if len(fields) != 4 or fields[0] != expected:
+        fields = server.call("display", "-pt", ref.pane, fmt).split("\t")
+        if len(fields) != (4 if visit_chat else 3) or fields[0] != expected:
             continue
-        _, name, cwd, revision = fields
+        _, name, cwd = fields[:3]
         if not valid_name(name) or not valid_text(cwd) or not cwd.startswith("/"):
             continue
         target = f"{name}:{alias.index}.{ref.index}"
@@ -252,16 +257,30 @@ def collect(server: Server) -> Capture:
             raise TmuxError("ambiguous pane")
         panes[target] = ref.pane, cwd
         panels[name] = alias.session, alias.session in active
+        if visit_chat:
+            visit_chat(ref, name, cwd, fields[3])
+    return Layout(panels, panes)
+
+
+def collect(server: Server) -> Capture:
+    refs = inventory.read(server)
+    owners = process.snapshot(refs)
+    live = read(path()).live
+    chats = {}
+
+    def visit_chat(ref: PaneRef, name: str, cwd: str, revision: str) -> None:
         owner = process.identify(ref, owners)
         if (ref.ignored or not isinstance(owner, Identity) or owner.stopped
                 or owner.group != owners[ref.root].foreground):
-            continue
+            return
         key = prefix(server) + ref.pane + ":" + owner.fingerprint
         entry = live.get(key)
         if (entry and str(entry.revision) == revision and not conflicts(ref, owner, server.epoch, entry)
                 and os.path.isdir(cwd)):
-            chats[key] = Chat(owner.kind, entry.uuid, cwd, name, alias.index, ref.index), entry.revision
-    return Capture(chats, panels, panes)
+            chats[key] = Chat(owner.kind, entry.uuid, cwd, name, ref.aliases[0].index, ref.index), entry.revision
+
+    observed = layout(server, refs, visit_chat)
+    return Capture(observed, chats)
 
 
 def begin(*, protected: bool) -> str:
@@ -280,10 +299,10 @@ def publish(server: Server, ticket: str, before: Capture, layout: str = "",
         after = collect(server)
         if not server.current() or mode(server) == "off":
             raise TmuxError("resume disabled")
-        if before.panels != after.panels or before.panes != after.panes:
+        if before.layout != after.layout:
             raise TmuxError("layout changed during save")
         chats = tuple(chat for key, (chat, rev) in after.chats.items() if before.chats.get(key) == (chat, rev))
-        panels = {name: enabled for name, (_, enabled) in after.panels.items()}
+        panels = {name: enabled for name, (_, enabled) in after.layout.panels.items()}
         snap = Snapshot(generation(ticket, chats), chats, panels, layout, directory_mtime_ns)
         with locked() as (file, state):
             if state.ticket != ticket:

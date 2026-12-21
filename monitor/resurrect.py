@@ -258,7 +258,7 @@ def save(server: Server, args: list[str], timeout: float = 90) -> int:
                     stamp = folder.stat().st_mtime_ns
                     if (compatible(script.with_name("restore.sh")) and directory(server) == folder
                             and stamp != modified):
-                        binding = layout(folder, {k: v[1] for k, v in before.panes.items()})
+                        binding = layout(folder, {k: v[1] for k, v in before.layout.panes.items()})
                 except resume.ERRORS:
                     pass
                 if script == original(server, bool(args)):

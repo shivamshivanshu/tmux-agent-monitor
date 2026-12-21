@@ -81,7 +81,7 @@ def verified(server: Server, snap: resume.Snapshot, folder: Path) -> bool:
             and resume.read(resume.path()).latest == snap and layout(folder) == snap.layout)
 
 
-def eligible(server: Server, before: resume.Capture, snap: resume.Snapshot) -> dict[str, int]:
+def eligible(server: Server, before: resume.Layout, snap: resume.Snapshot) -> dict[str, int]:
     free = set()
     refs = inventory.read(server)
     if len(refs) != len(before.panes):
@@ -101,9 +101,9 @@ def eligible(server: Server, before: resume.Capture, snap: resume.Snapshot) -> d
             and (chat.target not in before.panes or before.panes[chat.target][0] in free)}
 
 
-def seal(server: Server, snap: resume.Snapshot, folder: Path, before: resume.Capture,
+def seal(server: Server, snap: resume.Snapshot, folder: Path, before: resume.Layout,
          choices: dict[str, int], token: str) -> None:
-    after = resume.collect(server)
+    after = resume.layout(server, inventory.read(server))
     prior = {pane for pane, _ in before.panes.values()}
     commands = []
     for target, index in choices.items():
@@ -152,7 +152,7 @@ def restore(server: Server, manual: bool, timeout: float = 90) -> int:
                     sidebar.cleanup(server, reload=True, panels=active)
                     if resurrect.launches(server):
                         raise TmuxError("panel removal incomplete")
-                before = resume.collect(server)
+                before = resume.layout(server, inventory.read(server))
                 consumed = server.call("show", "-sqv", "@am_resumed") == latest.generation
                 choices = {} if consumed else eligible(server, before, latest)
                 token = secrets.token_hex(16)
