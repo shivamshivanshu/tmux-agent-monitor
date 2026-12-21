@@ -31,9 +31,7 @@ class RecoveryTest(TmuxTest):
     def test_reused_socket_and_crashed_writer(self) -> None:
         self.s.cli("install")
         old = Server.connect(self.s.socket)
-        self.s.run("kill-server")
-        eventually(lambda: subprocess.run([*self.s.cmd, "has-session"], env=self.s.env,
-                                          stderr=subprocess.DEVNULL, timeout=1).returncode != 0)
+        self.s.stop()
         self.s.start()
         self.s.cli("install")
         current = self.s.run("show", "-sv", "@am_periodic")

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import errno
 import fcntl
 import os
 import pty
 import select
 import shlex
 import shutil
+import socket
 import struct
 import subprocess
 import tempfile
@@ -91,6 +93,21 @@ class Scratch:
             args.append(command)
         subprocess.run(args, env=self.env, check=True, timeout=8)
 
+    def close_clients(self) -> None:
+        while self.clients:
+            self.clients.pop().close()
+
+    def stop(self) -> None:
+        def socket_reusable() -> bool:
+            # tmux rejects sessions while draining jobs, but still accepts connections.
+            with socket.socket(socket.AF_UNIX) as probe:
+                probe.setblocking(False)
+                return probe.connect_ex(self.socket) in (errno.ENOENT, errno.ECONNREFUSED)
+
+        self.close_clients()
+        self.run("kill-server")
+        eventually(socket_reusable)
+
     def run(self, *args: str) -> str:
         return subprocess.run([*self.cmd, *args], env=self.env, text=True, check=True,
                               stdout=subprocess.PIPE, timeout=5).stdout.rstrip("\n")
@@ -140,8 +157,7 @@ class Scratch:
         return frame
 
     def close(self) -> None:
-        for client in self.clients:
-            client.close()
+        self.close_clients()
         subprocess.run([*self.cmd, "kill-server"], env=self.env, stderr=subprocess.DEVNULL,
                        timeout=3, check=False)
         self.tmp.cleanup()

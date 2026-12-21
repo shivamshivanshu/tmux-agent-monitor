@@ -1,9 +1,25 @@
 from __future__ import annotations
 
 import os
+import shlex
+import subprocess
 from unittest.mock import patch
 
-from tests.support import TmuxTest
+from tests.support import TmuxTest, eventually
+
+
+class ScratchTest(TmuxTest):
+    def test_reuse_socket_while_server_drains_a_job(self) -> None:
+        client = self.s.attach()
+        started = self.s.home / "started"
+        job = f"touch {shlex.quote(str(started))} && sleep 0.4"
+        with subprocess.Popen([*self.s.cmd, "run-shell", job], env=self.s.env,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+            eventually(started.exists)
+            self.s.stop()
+            self.assertIsNotNone(client.proc.poll())
+            self.s.start()
+        self.assertEqual(self.s.run("display", "-p", "#{session_name}"), "first")
 
 
 class TerminalTest(TmuxTest):

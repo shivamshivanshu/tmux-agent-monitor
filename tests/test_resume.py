@@ -232,10 +232,7 @@ class Protected(Fixture):
         self.assertTrue(self.latest().layout)
 
     def restart(self, command: str | None = None) -> None:
-        self.s.run("kill-server")
-        eventually(lambda: not Path(self.s.socket).exists() or
-                   subprocess.run([*self.s.cmd, "list-sessions"], env=self.s.env,
-                                  capture_output=True).returncode)
+        self.s.stop()
         self.start(command)
 
     def panel(self) -> str:
