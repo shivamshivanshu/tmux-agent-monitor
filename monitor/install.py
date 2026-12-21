@@ -9,7 +9,7 @@ import shlex
 import time
 from dataclasses import replace
 
-from . import codec, inventory, render, schedule, sidebar
+from . import codec, inventory, render, resurrect, schedule, sidebar
 from .tmux import Server, TmuxError
 
 KEYS = dict(attention="A", side="B", picker="G", next="J", previous="K", peek="V", back="Q", label="N")
@@ -18,6 +18,37 @@ COUNTERS = "launches scans captures candidates stale failures deferred elapsed_m
 
 def setting(server: Server, name: str, default: str) -> str:
     return server.call("show", "-gqv", "@agent-monitor-" + name) or default
+
+
+def side_settings(server: Server, warnings: list[str], session_side: bool) -> sidebar.Settings:
+    defaults = sidebar.Settings()
+
+    def configured(name: str, default: str) -> str:
+        option = "@agent-monitor-" + name
+        value = server.call("show", "-gqv", option)
+        return value if value or server.call("show", "-gq", option) else default
+
+    def width(name: str, default: int, maximum: int) -> int:
+        value = configured(name, str(default)).lstrip("0")
+        if re.fullmatch(r"[0-9]{2,3}", value) and 20 <= int(value) <= maximum:
+            return int(value)
+        warnings.append(f"invalid @agent-monitor-{name}, using {default}")
+        return default
+
+    try:
+        position = sidebar.Position(configured("side-position", defaults.position.value))
+    except ValueError:
+        position = defaults.position
+        warnings.append(f"invalid @agent-monitor-side-position, using {position.value}")
+    if not session_side:
+        return sidebar.Settings(position=position)
+
+    start = configured("side-start", defaults.start)
+    if start not in ("on", "off"):
+        warnings.append(f"invalid @agent-monitor-side-start, using {defaults.start}")
+        start = defaults.start
+    return sidebar.Settings(width("side-width", defaults.width, 120),
+                            width("min-work-width", defaults.min_work, 500), start, position)
 
 
 def manifest(server: Server) -> dict:
@@ -35,7 +66,7 @@ def bindings(server: Server) -> dict[str, str]:
     return dict(re.findall(r"^bind-key\s+(?:-r\s+)?-T prefix\s+([A-Z])\s+(.+)$", keys, re.M))
 
 
-def key_command(server: Server, action: str, session_side: bool = False) -> list[str]:
+def key_command(server: Server, action: str, session_side: bool, position: sidebar.Position) -> list[str]:
     args = {"side": "picker side", "picker": "picker wide"}.get(action, action)
     if action in ("attention", "next", "previous"):
         args = "jump " + action
@@ -45,7 +76,8 @@ def key_command(server: Server, action: str, session_side: bool = False) -> list
     job = schedule.callback(server, args + client)
     if action in ("attention", "next", "previous", "back") or args == "toggle":
         return ["run-shell", "-b", job]
-    size = ["-x", "#{client_width}", "-y", "0", "-w", "34", "-h", "100%"] if action == "side" else ["-w", "80%", "-h", "80%"]
+    x = "0" if position == sidebar.Position.LEFT else "#{client_width}"
+    size = ["-x", x, "-y", "0", "-w", "34", "-h", "100%"] if action == "side" else ["-w", "80%", "-h", "80%"]
     popup = ["display-popup", "-E", *size, schedule.CLI.replace("#", "##"),
              "--server", str(server.pid), "--epoch", server.epoch, *args.split(),
              "--client", "#{client_name}", "--source",
@@ -92,6 +124,8 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
     had_epoch = bool(server.epoch)
     if data.get("session_side"):
         sidebar.cleanup(server, reload and session_side)
+    if data.get("resurrect"):
+        resurrect.apply(server, data["resurrect"], undo=True)
     epoch = server.epoch or data.get("epoch", "")
     commands = ["set -su @am_epoch"]
     if re.fullmatch("[a-f0-9]{24}", epoch):
@@ -128,7 +162,9 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
                 token = codec.encode(replace(state, revision=0, redraw=None))
                 server.publish(f"set -p -t {ref.pane} @am_record {token}")
     owned = {"@am_" + k for k in [*COUNTERS, "backend", "follow", "periodic", "queued", "rescue", "worker",
-                                   "session_side", "cursor", "clock", "due", "last_scan", "W", "D", "R"]}
+                                   "session_side", "side_config", "cursor", "clock", "due", "last_scan", "W", "D", "R"]}
+    if not reload or not session_side:
+        owned.add("@am_save_views")
     options = (line.partition(" ")[0] for line in server.call("show", "-s").splitlines())
     names = [name for name in options if name in owned or re.fullmatch(r"@am_(origin|picker)_\d+_\d+", name)]
     if names:
@@ -147,6 +183,7 @@ def install(original: Server) -> None:
         before = {k: get_format(server, k) for k in (*render.FORMATS, "status-right")}
         formats, warnings = render.decorate(before, setting(server, "style", "auto"),
                                             setting(server, "summary", "on") != "off")
+        side = side_settings(server, warnings, session_side)
         bound = bindings(server)
         keys = {}
         ui = importlib.util.find_spec("curses") and importlib.util.find_spec("_curses")
@@ -174,16 +211,22 @@ def install(original: Server) -> None:
                 hooks[scope].append(f"{event}[{index}]")
         data = dict(epoch=server.epoch, hooks=hooks, session_side=session_side, keys=dict.fromkeys(keys, ""),
                     formats={k: [before[k], v] for k, v in formats.items()}, warnings=warnings)
+        if setting(original, "resurrect", "off") == "on":
+            data["resurrect"] = resurrect.registration(original)
         inactive = replace(original, epoch="")
         save(inactive, data)
         inactive.publish(f"set -s @am_epoch {server.epoch}", f"set -s @am_backend {backend}",
                          "set -s @am_clock '%s'")
         if not server.current():
             raise TmuxError("server changed during install")
-        if session_side:
-            server.publish("set -s @am_session_side 1")
+        if data.get("resurrect"):
+            resurrect.apply(server, data["resurrect"])
+        if session_side and ui:
+            server.publish(f"set -s @am_side_config {side.width}:{side.min_work}:{side.start}:{side.position.value}",
+                           "set -s @am_session_side 1")
         for key, action in keys.items():
-            server.publish(shlex.join(["bind", "-T", "prefix", key, *key_command(server, action, session_side)]))
+            command = key_command(server, action, session_side, side.position)
+            server.publish(shlex.join(["bind", "-T", "prefix", key, *command]))
         bound = bindings(server)
         data["keys"] = {key: bound[key] for key in keys}
         save(server, data)
@@ -242,4 +285,6 @@ def doctor(server: Server) -> str:
     ticket = server.call("show", "-sqv", "@am_periodic")
     if server.epoch and (schedule.expired(ticket) or age is None or age > schedule.stale_after(backend)):
         lines.append("check timer or run scan to repair")
+    if setting(server, "resurrect", "off") == "on":
+        lines.extend(resurrect.diagnose(server, data.get("resurrect")))
     return "\n".join(lines + data.get("warnings", []))

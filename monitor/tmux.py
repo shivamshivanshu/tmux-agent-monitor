@@ -119,14 +119,17 @@ class Server:
         return ["if-shell", "-F", "-t", ref.pane, "#{&&:" + self.guard + "," + root + "}",
                 " ; ".join(commands)]
 
-    def writer(self, *, inbox: bool = False) -> AbstractContextManager[None]:
+    def writer(self, *, inbox: bool = False) -> AbstractContextManager[int]:
         return self._lock("-inbox" if inbox else "")
 
-    def worker(self) -> AbstractContextManager[None]:
+    def save_lock(self) -> AbstractContextManager[int]:
+        return self._lock("-save", nonblocking=True)
+
+    def worker(self) -> AbstractContextManager[int]:
         return self._lock(f"-worker-{self.epoch}", nonblocking=True)
 
     @contextmanager
-    def _lock(self, suffix: str, *, nonblocking: bool = False) -> Iterator[None]:
+    def _lock(self, suffix: str, *, nonblocking: bool = False) -> Iterator[int]:
         directory = f"/tmp/tmux-agent-monitor-{os.getuid()}"
         try:
             os.mkdir(directory, 0o700)
@@ -156,7 +159,7 @@ class Server:
                         time.sleep(0.002)
             if not self.current():
                 raise TmuxError("server or installation changed")
-            yield
+            yield fd
         finally:
             os.close(fd)
 

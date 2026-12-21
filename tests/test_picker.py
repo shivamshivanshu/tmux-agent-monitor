@@ -235,3 +235,20 @@ class PickerTest(TmuxTest):
         time.sleep(0.7)
         self.assertFalse(self.overlay())
         self.assertEqual(clients(self.server)[0].pane, "%0")
+
+    def test_side_popup_left_and_invalid_position_falls_back_to_right(self) -> None:
+        self.s.run("set", "-g", "@agent-monitor-side-width", "50")
+        right_edge = int(self.s.run("display", "-p", "#{client_width}")) - 34
+        for position, first_column in (("left", 2), ("center", right_edge + 2)):
+            self.s.run("set", "-g", "@agent-monitor-side-position", position)
+            self.s.cli("install")
+            self.assertEqual("invalid @agent-monitor-side-position" in self.s.cli("doctor"), position == "center")
+            self.c.read()
+            self.c.send(b"\x02B")
+            eventually(self.overlay)
+            screen = self.c.read(0.35)
+            self.assertIn(f"\x1b[2;{first_column}H".encode(), screen)
+            self.assertIn(b"Agents", screen)
+            self.c.send(b"q")
+            eventually(lambda: not self.overlay())
+            self.assertEqual(clients(self.server)[0].pane, "%0")

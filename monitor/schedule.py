@@ -138,8 +138,10 @@ def fire(server: Server, trigger: str, ticket: str) -> None:
             watch(server, backend, sessions)
         if session_side == "1":
             from . import sidebar
-            sidebar.sync(server)
-        stats = reconcile(server, trigger)
+            temporary = sidebar.sync(server)
+            stats = reconcile(server, trigger, temporary=temporary)
+        else:
+            stats = reconcile(server, trigger)
         if trigger in ("periodic", "bootstrap"):
             cleanup_clients(server)
         again = stats.pending or stats.deferred or stats.stale or trigger == "bootstrap"

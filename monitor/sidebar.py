@@ -7,6 +7,7 @@ import secrets
 import shlex
 import time
 from dataclasses import astuple, dataclass
+from enum import Enum
 
 from . import inventory, navigate, schedule
 from .inventory import Client
@@ -14,14 +15,25 @@ from .tmux import Server, TmuxError
 
 EVENTS = ("client-resized", "window-resized", "window-layout-changed", "window-zoomed",
           "window-unzoomed", "window-linked", "window-unlinked", "pane-exited")
-WIDTH = 34
-MIN_WIDTH = 80 + 1 + WIDTH
 GEOMETRY = "#{P:#{pane_id}_#{pane_left}_#{pane_top}_#{pane_width}_#{pane_height}-}"
 IDS = "#{P:#{pane_id}-}"
 LAST = "#{P:#{?pane_last,#{pane_id},}}"
 WINDOW = ("#{session_id}:#{window_id}:#{window_active}:#{window_linked}:#{session_attached}:"
           "#{window_width}:#{window_zoomed_flag}:#{P:#{synchronize-panes}}:"
           "#{P:#{?pane_active,#{pane_id},}}:" + LAST + ":" + GEOMETRY)
+
+
+class Position(str, Enum):
+    LEFT = "left"
+    RIGHT = "right"
+
+
+@dataclass(frozen=True)
+class Settings:
+    width: int = 34
+    min_work: int = 80
+    start: str = "off"
+    position: Position = Position.RIGHT
 
 
 def option(session: str) -> str:
@@ -51,9 +63,9 @@ class Window:
     def isolated(self) -> bool:
         return self.linked == "0" and "1" not in self.sync
 
-    def eligible(self, session: str) -> bool:
+    def eligible(self, session: str, settings: Settings) -> bool:
         return (self.session == session and self.isolated and self.active == "1"
-                and self.attached != "0" and int(self.width) >= MIN_WIDTH)
+                and self.attached != "0" and int(self.width) >= settings.width + 1 + settings.min_work)
 
     def check(self) -> str:
         return "#{==:" + WINDOW + "," + ":".join(astuple(self)[:-1]) + "}"
@@ -110,15 +122,17 @@ def work_pane(server: Server, client: Client, value: str) -> str:
     return client.pane
 
 
-def placement(server: Server, dest: Window, session: str, side: Launch | None) -> str:
+def placement(server: Server, dest: Window, session: str, side: Launch | None, settings: Settings) -> str:
     name = option(session)
-    split = ["-hdf", "-l", str(WIDTH), "-t", dest.window]
+    flags = "-bhdf" if settings.position == Position.LEFT else "-hdf"
+    split = [flags, "-l", str(settings.width), "-t", dest.window]
     if side:
         commands = [shlex.join(["move-pane", *split, "-s", side.pane])]
         target = side.pane
         owner = side.identity
     else:
-        target = shlex.quote(dest.window + ".{top-right}")
+        corner = dest.window + ".{top-" + settings.position.value + "}"
+        target = shlex.quote(corner)
         nonce = secrets.token_hex(12)
         pending = f"{server.epoch}:{nonce}"
         owner = pending + ":#{pane_id}:#{pane_pid}"
@@ -135,21 +149,25 @@ def placement(server: Server, dest: Window, session: str, side: Launch | None) -
     return guarded(dest.window, dest.check(), commands)
 
 
-def resize(server: Server, source: Window, side: Launch) -> None:
-    right = "#{==:#{pane_at_top}#{pane_at_bottom}#{pane_at_right},111}"
+def resize(server: Server, source: Window, side: Launch, settings: Settings) -> None:
+    edge = "#{==:#{pane_at_top}#{pane_at_bottom}#{pane_at_" + settings.position.value + "},111}"
     commands = [
-        guarded(side.pane, right, [f"resize-pane -t {side.pane} -x {WIDTH}"]),
+        guarded(side.pane, edge, [f"resize-pane -t {side.pane} -x {settings.width}"]),
         f"set -s {option(side.session)} {side.identity}:{source.width}",
     ]
     server.publish(guarded(side.pane, side.check(source), commands))
 
 
-def restore(source: Window, side: Launch) -> list[str]:
-    if not side.layout or not side.geometry:
-        return []
+def original_layout(side: Launch) -> str:
     try:
-        layout = base64.urlsafe_b64decode(side.layout).decode()
+        return base64.urlsafe_b64decode(side.layout).decode()
     except ValueError:
+        return ""
+
+
+def restore(source: Window, side: Launch) -> list[str]:
+    layout = original_layout(side)
+    if not layout or not side.geometry:
         return []
     ids = [p for p in re.findall(r"%\d+", side.geometry) if p != side.pane]
     if not ids or "\0" in layout:
@@ -163,10 +181,10 @@ def restore(source: Window, side: Launch) -> list[str]:
 
 
 def remove(server: Server, session: str, source: Window, side: Launch,
-           keep: bool, dest: Window | None = None) -> None:
+           keep: bool, dest: Window | None = None, settings: Settings = Settings()) -> None:
     name = option(session)
     if dest:
-        mutation = [placement(server, dest, session, side)]
+        mutation = [placement(server, dest, session, side, settings)]
     else:
         mutation = ["kill-pane -t " + side.pane,
                     f"set -s {name} on" if keep else f"set -su {name}"]
@@ -188,7 +206,7 @@ def remove(server: Server, session: str, source: Window, side: Launch,
 
 
 def reconcile(server: Server, session: str, value: str, viewers: set[str],
-              close: bool = False, keep: bool = True) -> None:
+              settings: Settings = Settings(), *, close: bool = False, keep: bool = True) -> None:
     name = option(session)
     side = source = None
     if value != "on":
@@ -216,10 +234,10 @@ def reconcile(server: Server, session: str, value: str, viewers: set[str],
             server.publish("set -su " + name)
             return
         panes = source.geometry.count("%")
-        if panes > 1 and not close and session in viewers and source.eligible(session):
+        if panes > 1 and not close and session in viewers and source.eligible(session, settings):
             if source.zoom == "0":
                 if side.width and side.width != source.width:
-                    resize(server, source, side)
+                    resize(server, source, side, settings)
                 return
             # tmux cannot rezoom the only surviving pane after removal.
             if panes == 2 and source.selected != side.pane:
@@ -227,11 +245,11 @@ def reconcile(server: Server, session: str, value: str, viewers: set[str],
         if panes == 1 or source.zoom == "1":
             remove(server, session, source, side, keep)
             if not close and (panes == 1 or source.active == "0") and server.call("show", "-sqv", name) == "on":
-                reconcile(server, session, "on", viewers)
+                reconcile(server, session, "on", viewers, settings)
             return
 
     dest = window(server, session + ":") if not close else None
-    if dest and (session not in viewers or not dest.eligible(session) or dest.zoom == "1"):
+    if dest and (session not in viewers or not dest.eligible(session, settings) or dest.zoom == "1"):
         if not source:
             return
         dest = None
@@ -239,9 +257,9 @@ def reconcile(server: Server, session: str, value: str, viewers: set[str],
         if not dest or source.session != session or not source.isolated:
             remove(server, session, source, side, keep)
         elif dest.window != source.window:
-            remove(server, session, source, side, keep, dest)
+            remove(server, session, source, side, keep, dest, settings)
     elif dest:
-        server.publish(placement(server, dest, session, None))
+        server.publish(placement(server, dest, session, None, settings))
     elif not keep or (not close and not dest):
         server.publish("set -su " + name)
 
@@ -251,17 +269,38 @@ def entries(server: Server) -> list[tuple[str, str]]:
         r'^@am_side_(\d+) "?([^"\n]+)"?$', server.call("show", "-s"), re.M)]
 
 
-def sync(server: Server) -> None:
+def sync(server: Server, *, hidden_only: bool = False) -> set[str] | None:
     try:
-        active = entries(server)
+        # A save can begin only under this caller's writer lock.
+        with server.save_lock():
+            pass
+    except BlockingIOError:
+        return set(server.call("show", "-sqv", "@am_save_views").split())
+    try:
+        config, _, temporary = server.call("show", "-sv", "@am_side_config", ";",
+                                           "show", "-sqv", "@am_save_views").partition("\n")
+        if temporary:
+            server.publish("set -su @am_save_views")
+        width, minimum, start, position = config.split(":")
+        settings = Settings(int(width), int(minimum), start, Position(position))
+        active = dict(entries(server))
+        if settings.start == "on":
+            unseen = server.call("list-sessions", "-f", "#{!:#{@am_side_seen}}", "-F", "#{session_id}")
+            for session in unseen.splitlines():
+                if session not in active:
+                    server.publish(f"set -s {option(session)} on")
+                    active[session] = "on"
+                server.publish(f"set -t '{session}' @am_side_seen 1")
         if not active:
             return
         viewers = {c.session for c in inventory.clients(server)}
-    except TmuxError:
+    except (TmuxError, ValueError):
         return
-    for session, value in active:
+    for session, value in active.items():
+        if hidden_only and value != "on":
+            continue
         try:
-            reconcile(server, session, value, viewers)
+            reconcile(server, session, value, viewers, settings)
         except TmuxError:
             continue
 
@@ -280,9 +319,17 @@ def close(server: Server, session: str, value: str, keep: bool = False) -> None:
     raise TmuxError("sidebar changed during cleanup")
 
 
-def cleanup(server: Server, reload: bool) -> None:
+def cleanup(server: Server, reload: bool, *, panels: list[tuple[Launch, Window]] | None = None) -> None:
+    if panels is not None:
+        for side, source in panels:
+            remove(server, side.session, source, side, keep=reload)
+        return
     for session, value in entries(server):
         close(server, session, value, keep=reload)
+    if not reload:
+        seen = server.call("list-sessions", "-f", "#{@am_side_seen}", "-F", "#{session_id}")
+        for session in seen.splitlines():
+            server.publish(f"set -ut '{session}' @am_side_seen")
 
 
 def toggle(server: Server, client: Client) -> None:
@@ -290,6 +337,7 @@ def toggle(server: Server, client: Client) -> None:
         navigate.verify_client(server, client)
         if server.call("show", "-sqv", "@am_session_side") != "1":
             return
+        server.publish(f"set -t '{client.session}' @am_side_seen 1")
         name = option(client.session)
         value = server.call("show", "-sqv", name)
         if value:

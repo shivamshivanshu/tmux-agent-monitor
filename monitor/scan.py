@@ -93,11 +93,13 @@ def updates(ref: PaneRef, state: PaneState | None, ignored: bool) -> list[str]:
     return changes
 
 
-def reconcile(server: Server, trigger: str, budget: float = BUDGET) -> ScanStats:
+def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary: set[str] | None = None) -> ScanStats:
     start = time.monotonic()
     wall = time.time()
     stats = ScanStats()
     refs, meta, clients = inventory.scan_inputs(server)
+    if temporary:
+        clients = [c for c in clients if f"{c.key}:{c.target}" not in temporary]
     marks = {ref.pane: ref.mark for ref in refs}
     cursor, *totals = meta.split(":")
     prior = {ref.pane: codec.decode(ref.record) for ref in refs}

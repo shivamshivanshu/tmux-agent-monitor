@@ -322,7 +322,7 @@ class SidebarTest(TmuxTest):
             assert stale
             self.s.run("resize-pane", "-t", "%0", "-x", "30")
             before = self.state("@0")
-            sidebar.resize(self.server, stale, side)
+            sidebar.resize(self.server, stale, side, sidebar.Settings())
             self.assertEqual(self.state("@0"), before)
             self.assertEqual(sidebar.entries(self.server), [("$0", value)])
             sidebar.remove(self.server, "$0", stale, side, False)
@@ -334,3 +334,126 @@ class SidebarTest(TmuxTest):
             sidebar.sync(self.server)
             self.assertEqual(self.state(pane, "#{pane_dead}"), "0")
             self.assertFalse(sidebar.entries(self.server))
+
+    def start(self, policy: str = "on") -> None:
+        self.s.run("set", "-g", "@agent-monitor-side-start", policy)
+        self.s.cli("install")
+        self.s.cli("scan")
+
+    def test_configured_width_threshold_resize_and_defaults(self) -> None:
+        self.s.run("set", "-g", "@agent-monitor-side-width", "20",
+                   ";", "set", "-g", "@agent-monitor-min-work-width", "99",
+                   ";", "resize-window", "-x", "119")
+        self.start()
+        self.assertFalse(self.sides())
+        self.assertEqual(sidebar.entries(self.server), [("$0", "on")])
+        for width in ("120", "180"):
+            self.s.run("resize-window", "-x", width)
+            self.s.cli("scan")
+            self.assertEqual(self.state(self.opened(), "#{pane_width}"), "20")
+        self.s.run("set", "-g", "@agent-monitor-side-width", "120",
+                   ";", "set", "-g", "@agent-monitor-min-work-width", "500")
+        self.start("off")
+        self.assertFalse(self.sides())
+        self.s.run("resize-window", "-x", "621")
+        self.assertEqual(self.state(self.opened(), "#{pane_width}"), "120")
+
+    def test_invalid_options_warn_and_fall_back_individually(self) -> None:
+        self.s.run("set", "-g", "@agent-monitor-side-width", "２０",
+                   ";", "set", "-g", "@agent-monitor-min-work-width", "501")
+        self.start("yes")
+        warnings = self.s.cli("doctor")
+        for name in ("side-width", "min-work-width", "side-start"):
+            self.assertIn("invalid @agent-monitor-" + name, warnings)
+        self.assertFalse(self.sides())
+        self.s.run("set", "-g", "@agent-monitor-min-work-width", "20",
+                   ";", "resize-window", "-x", "55")
+        self.start()
+        self.assertEqual(self.state(self.opened(), "#{pane_width}"), "34")
+
+    def test_first_start_new_and_existing_session_and_manual_close(self) -> None:
+        self.toggle()
+        self.c.send(b"\x02B")
+        self.hidden()
+        self.s.run("new", "-ds", "other", "sleep 600")
+        self.start()
+        self.assertFalse(self.sides())
+        self.assertEqual(sidebar.entries(self.server), [("$1", "on")])
+        self.s.attach("other")
+        self.s.run("kill-pane", "-t", self.opened("@1"))
+        self.s.run("new", "-ds", "new", "sleep 600")
+        self.s.cli("scan")
+        self.assertEqual(sidebar.entries(self.server), [("$2", "on")])
+        self.s.run("kill-session", "-t", "new")
+        self.start("off")
+        self.start()
+        self.assertFalse(self.sides())
+        self.assertFalse(sidebar.entries(self.server))
+        self.s.cli("disable")
+        self.assertNotIn("@am_side", self.s.run("show", "-s"))
+        self.assertNotIn("@am_side", self.s.run("show", "-t", "first"))
+
+    def test_start_deferred_by_zoom_and_q_survives_reload(self) -> None:
+        self.s.run("split-window", "-h", "sleep 600", ";", "resize-pane", "-Z")
+        self.start()
+        self.assertFalse(self.sides())
+        self.s.run("resize-pane", "-Z")
+        self.opened()
+        self.start("off")
+        side = self.opened()
+        self.s.run("select-pane", "-t", side)
+        self.c.send(b"q")
+        self.hidden()
+        self.start()
+        self.start()
+        self.assertFalse(self.sides())
+        self.s.run("set", "-g", "@agent-monitor-side-mode", "popup")
+        self.start()
+        self.assertFalse(self.sides())
+        self.assertNotIn("@am_side", self.s.run("show"))
+
+    def test_left_panel_follows_focus_restores_layout_and_resizes_on_left(self) -> None:
+        self.s.run("set", "-g", "@agent-monitor-side-position", "left",
+                   ";", "set", "-g", "@agent-monitor-side-width", "27",
+                   ";", "split-window", "-h", "-l", "25", "sleep 600",
+                   ";", "new-window", "-d", "sleep 600")
+        original = self.state("@0")
+        self.start()
+        side = self.opened()
+        geometry = "#{pane_left}:#{pane_width}"
+        self.assertEqual(self.state(side, geometry), "0:27")
+        self.assertEqual(self.state("@0", "#{pane_id}"), "%1")
+        launch = sidebar.Launch.parse("$0", self.s.run("show", "-sqv", sidebar.option("$0")))
+        assert launch
+        self.assertEqual(self.state(side, launch.marker), "1")
+        self.s.run("select-window", "-t", "@1")
+        self.assertEqual(self.opened("@1"), side)
+        self.assertEqual(self.state("@0"), original)
+        self.assertEqual(self.state("@0", "#{pane_id}"), "%1")
+        self.assertEqual(self.state("@1", "#{pane_id}"), "%2")
+        self.assertEqual(self.state(side, geometry), "0:27")
+        self.assertEqual(self.state(side, launch.marker), "1")
+        self.s.run("resize-window", "-x", "160")
+        self.s.cli("scan")
+        self.assertEqual(self.state(side, geometry), "0:27")
+        self.s.run("resize-window", "-x", "107")
+        self.hidden()
+        self.s.run("resize-window", "-x", "108")
+        self.assertEqual(self.state(self.opened("@1"), geometry), "0:27")
+
+    def test_position_reload_and_invalid_fallback_preserve_work_focus(self) -> None:
+        self.s.run("split-window", "-h", "-l", "25", "sleep 600")
+        original = self.state("@0")
+        pane = self.toggle()
+        right_edge = int(self.state("@0", "#{window_width}")) - 34
+        for position, left in (("left", 0), ("right", right_edge), ("left", 0), ("top", right_edge)):
+            self.s.run("set", "-g", "@agent-monitor-side-position", position)
+            self.start("off")
+            previous, pane = pane, self.opened()
+            self.assertNotEqual(pane, previous)
+            self.assertEqual(self.state(pane, "#{pane_left}"), str(left))
+            self.assertEqual(self.state("@0", "#{pane_id}"), "%1")
+            self.assertEqual("invalid @agent-monitor-side-position" in self.s.cli("doctor"), position == "top")
+        self.c.send(b"\x02B")
+        self.hidden()
+        self.assertEqual(self.state("@0"), original)
