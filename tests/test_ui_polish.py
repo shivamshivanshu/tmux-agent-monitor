@@ -57,6 +57,15 @@ class PanelTest(TmuxTest):
             self.assertTrue(panel.key("\n"))
             launch.assert_called_once_with(self.server, self.client, snapshot, 1)
 
+    def test_local_option_cannot_supply_consent(self) -> None:
+        self.assertEqual(wezterm.configure(self.server, "summary", self.client.name), "summary queued")
+        token = self.s.run("show", "-sqv", wezterm.OPTION)
+        self.s.run("set", "-su", wezterm.OPTION, ";", "set", "-pt", "%0", wezterm.OPTION, token)
+        with self.server.writer(), patch.object(wezterm, "deliver") as deliver:
+            self.assertFalse(wezterm.subscriptions(self.server)[1])
+            wezterm.clear(self.server)
+            deliver.assert_not_called()
+
     def test_malformed_pane_defers_publication_until_a_complete_retry(self) -> None:
         self.s.agent("codex", WAIT)
         self.assertEqual(wezterm.configure(self.server, "summary", self.client.name), "summary queued")
@@ -64,14 +73,19 @@ class PanelTest(TmuxTest):
         before = wezterm.load(self.server)
         call = Server.call
 
-        def truncated(server: Server, *args: str) -> str:
+        alias = call(self.server, "list-panes", "-a", "-F", inventory.FORMAT).split("\t")
+        alias[0] = "$1"
+        alias[inventory.FIELDS.index("@am_record")] = "broken"
+
+        def corrupted(server: Server, *args: str) -> str:
             result = call(server, *args)
-            return result + "\nmalformed" if "list-panes" in args else result
+            return result + "\n" + extra if "list-panes" in args else result
 
         with self.server.writer():
-            with patch.object(Server, "call", truncated):
-                self.assertFalse(wezterm.publish(self.server, 0))
-            self.assertEqual(wezterm.load(self.server), before)
+            for extra in ("malformed", "\t".join(alias)):
+                with patch.object(Server, "call", corrupted):
+                    self.assertFalse(wezterm.publish(self.server, 0))
+                self.assertEqual(wezterm.load(self.server), before)
             self.assertTrue(wezterm.publish(self.server, 0))
             with patch.object(Server, "call", autospec=True, side_effect=call) as calls:
                 self.assertFalse(wezterm.publish(self.server, 0))

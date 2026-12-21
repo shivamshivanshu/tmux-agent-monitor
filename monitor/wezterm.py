@@ -136,11 +136,12 @@ def save(server: Server, feed: Feed) -> None:
 
 
 def subscriptions(server: Server) -> tuple[Feed, tuple[Attachment, ...]]:
-    output = server.call(*CLIENTS, ";", "display", "-p", "feed #{" + OPTION + "}")
-    clients, marker, token = output.partition("feed ")
+    # Format expansion can fall back to a pane option when the server has no consent.
+    output = server.call(*CLIENTS, ";", "display", "-p", "feed", ";", "show", "-sqv", OPTION)
+    clients, marker, token = ("\n" + output).partition("\nfeed")
     if not marker:
         raise TmuxError("missing WezTerm state")
-    feed = parse_feed(token, server.epoch)
+    feed = parse_feed(token.removeprefix("\n"), server.epoch)
     live = clients.splitlines()
     result = []
     for entry in feed.clients:

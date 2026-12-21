@@ -28,7 +28,8 @@ def _pair(value: object) -> bool:
 
 def _slot(name: str) -> bool:
     event, _, index = name.partition("[")
-    return event in schedule.EVENTS + sidebar.EVENTS and bool(re.fullmatch(r"[0-9]+\]", index))
+    slot = re.fullmatch(r"([0-9]{1,10})\]", index)
+    return event in schedule.EVENTS + sidebar.EVENTS and slot is not None and int(slot[1]) < 2**32
 
 
 def _valid(data: dict) -> bool:

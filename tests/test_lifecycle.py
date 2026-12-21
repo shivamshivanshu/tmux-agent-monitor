@@ -97,6 +97,7 @@ class LifecycleTest(TmuxTest):
             dict(formats={"window-status-format": ["one"]}),
             dict(hooks={"-w": []}), dict(hooks={"-g": ["bad-name[1]"]}),
             dict(hooks={"-gw": ["pane-exited"]}), dict(hooks={"-gw": [1]}),
+            dict(hooks={"-g": ["client-attached[4294967296]"]}),
             dict(watch=[]), dict(warnings=[{}]), dict(session_side=1),
             dict(resurrect={"key": ["old", "new"]}),
             dict(resurrect={"path": ["old", "new"], "restore": ["old", 0]}),

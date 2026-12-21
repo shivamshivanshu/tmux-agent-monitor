@@ -61,6 +61,8 @@ def parse_panes(output: str, *, strict: bool = False) -> list[PaneRef]:
             continue
         prior = panes.get(ref.pane)
         if prior:
+            if strict and (prior.dead, prior.record, prior.mark) != (ref.dead, ref.record, ref.mark):
+                raise TmuxError("inconsistent linked pane")
             aliases = prior.aliases + ref.aliases
             ref = replace(prior, aliases=tuple(sorted(aliases, key=lambda a: int(a.session[1:]))))
         panes[ref.pane] = ref
