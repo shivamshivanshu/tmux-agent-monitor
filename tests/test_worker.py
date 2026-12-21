@@ -89,7 +89,7 @@ class WorkerTest(TmuxTest):
         schedule.arm(server, "periodic", 2)
         triggers = []
 
-        def reconcile(server: Server, trigger: str) -> scan.ScanStats:
+        def reconcile(server: Server, trigger: str, **kwargs: object) -> scan.ScanStats:
             triggers.append(trigger)
             if len(triggers) == 2:
                 self.assertTrue(self.option("follow"))

@@ -150,6 +150,14 @@ def snapshot(refs: list[PaneRef]) -> dict[int, Process]:
     return result
 
 
+def candidates_by_root(refs: list[PaneRef]) -> dict[int, dict[int, Process]]:
+    processes = snapshot(refs)
+    by_tty: dict[str, dict[int, Process]] = {}
+    for proc in processes.values():
+        by_tty.setdefault(proc.tty, {})[proc.pid] = proc
+    return {ref.root: by_tty[processes[ref.root].tty] if ref.root in processes else {} for ref in refs}
+
+
 def root_key(proc: Process) -> str:
     return digest_id(f"{proc.tty}:{proc.pid}:{proc.start}")
 

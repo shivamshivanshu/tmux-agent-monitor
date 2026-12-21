@@ -4,10 +4,11 @@ import os
 import sys
 from dataclasses import replace
 from unittest import TestCase
+from unittest.mock import patch
 
 from monitor.inventory import read
 from monitor.model import Absent, Alias, Identity, Kind, PaneRef, Unknown
-from monitor.process import Process, identify, parse_stat, recognize, snapshot
+from monitor.process import Process, candidates_by_root, identify, parse_stat, recognize, snapshot
 from monitor.tmux import Server
 from tests.support import TmuxTest
 
@@ -42,6 +43,22 @@ class ProcessTest(TestCase):
         self.assertNotEqual(owner.fingerprint, newer.fingerprint)
         tool = Process(3, 2, 3, tty, 3, "S", "300", "tool")
         self.assertEqual(owner, identify(ref, {1: replace(shell, foreground=3), 2: agent, 3: tool}))
+
+    def test_candidates_keep_ancestors_on_the_same_tty(self) -> None:
+        tty = "null" if sys.platform == "darwin" else str(os.stat("/dev/null").st_rdev)
+        ref = PaneRef("%0", (), 0, "/dev/null", 1, 80, 24, False, 0)
+        processes = {
+            1: Process(1, 0, 1, tty, 3, "S", "100", "bash"),
+            2: Process(2, 1, 2, tty, 3, "S", "200", "codex", Kind.CODEX),
+            3: Process(3, 2, 3, tty, 3, "S", "300", "tool"),
+            4: Process(4, 1, 3, "other", 3, "S", "400", "claude", Kind.CLAUDE),
+        }
+        with patch("monitor.process.snapshot", return_value=processes):
+            candidates = candidates_by_root([ref, replace(ref, root=4), replace(ref, root=5)])
+        self.assertEqual(set(candidates[1]), {1, 2, 3})
+        self.assertEqual(identify(ref, candidates[1]), identify(ref, processes))
+        self.assertEqual(set(candidates[4]), {4})
+        self.assertIsInstance(identify(replace(ref, root=5), candidates[5]), Unknown)
 
 
 class LiveProcessTest(TmuxTest):

@@ -4,6 +4,7 @@ import json
 import sys
 
 from monitor.inventory import clients, read, scan_inputs
+from monitor.schedule import cleanup_clients
 from monitor.tmux import Server, TmuxError, bounded_read
 from tests.support import IDLE, TmuxTest
 
@@ -38,6 +39,17 @@ class InventoryTest(TmuxTest):
         terminal = self.s.attach()
         self.assertEqual(clients(server)[0].name, terminal.name)
         self.assertEqual(clients(server)[0].target, "$0:@0.%0")
+
+    def test_cleanup_keeps_only_attached_clients(self) -> None:
+        server = Server.connect(self.s.socket)
+        self.s.attach()
+        active, = clients(server)
+        for name in ("@am_origin_", "@am_picker_"):
+            self.s.run("set", "-s", name + active.key, "1", ";", "set", "-s", name + "0_0", "1")
+        cleanup_clients(server)
+        for name in ("@am_origin_", "@am_picker_"):
+            self.assertEqual(self.s.run("show", "-sqv", name + active.key), "1")
+            self.assertFalse(self.s.run("show", "-sqv", name + "0_0"))
 
     def test_read_limits(self) -> None:
         for code in ("print('x'*90000)", "import time; time.sleep(10)"):

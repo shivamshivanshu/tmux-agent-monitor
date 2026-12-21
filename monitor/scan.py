@@ -11,6 +11,20 @@ from .tmux import Server, TmuxError
 BUDGET = 0.75
 
 
+@dataclass(frozen=True)
+class Observation:
+    epoch: str
+    pane: str
+    root: int
+    owner: Identity
+    width: int
+    height: int
+    record: str
+
+
+GenerationCache = dict[Observation, int]
+
+
 @dataclass
 class ScanStats:
     candidates: int = 0
@@ -51,15 +65,25 @@ def observe(server: Server, ref: PaneRef, identity: Identity | Unknown | Absent)
 
 
 def sample(server: Server, ref: PaneRef, owner: Identity | Unknown | Absent, prior: PaneState | None,
-           viewed: bool, full: bool, stats: ScanStats, wall: float) -> PaneState | None:
+           viewed: bool, full: bool, stats: ScanStats, wall: float,
+           previous: GenerationCache | None, confirmed: GenerationCache) -> PaneState | None:
+    key = None
     if isinstance(owner, Identity) and not owner.stopped:
         stats.candidates += 1
         if (not full and not ref.inbox and prior and owner.fingerprint == prior.fingerprint
                 and prior.phase not in (Phase.SUSPENDED, Phase.UNKNOWN)
-                and ref.generation is not None and prior.generation == ref.generation
+                and ref.generation is not None
                 and (prior.width, prior.height) == (ref.width, ref.height)
                 and not prior.needs_followup):
-            return replace(prior, unread=prior.unread and not viewed)
+            if prior.generation == ref.generation:
+                return replace(prior, unread=prior.unread and not viewed)
+            if previous is not None and prior.generation is not None:
+                key = Observation(server.epoch, ref.pane, ref.root, owner, ref.width, ref.height, ref.record)
+                if previous.get(key) == ref.generation:
+                    if prior.unread and viewed:
+                        return replace(prior, generation=ref.generation, unread=False)
+                    confirmed[key] = ref.generation
+                    return prior
         stats.captures += 1
     try:
         evidence = observe(server, ref, owner)
@@ -70,9 +94,12 @@ def sample(server: Server, ref: PaneRef, owner: Identity | Unknown | Absent, pri
     hint = (report.pending(ref.inbox, server.epoch, owner, prior, now)
             if ref.inbox and isinstance(owner, Identity) else None)
     state = reduce.step(prior, owner, evidence, now, viewed, wall, hint)
-    if state:
-        return replace(state, generation=ref.generation, width=ref.width, height=ref.height)
-    return None
+    if not state:
+        return None
+    if key and prior and ref.generation is not None and codec.encode(state) == ref.record:
+        confirmed[key] = ref.generation
+        return prior
+    return replace(state, generation=ref.generation, width=ref.width, height=ref.height)
 
 
 def updates(ref: PaneRef, state: PaneState | None, ignored: bool) -> list[str]:
@@ -97,7 +124,13 @@ def counts(marks: dict[str, str]) -> list[str]:
     return [str(sum(m == mark for m in marks.values())) for mark in "WRD"]
 
 
-def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary: set[str] | None = None) -> ScanStats:
+def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary: set[str] | None = None,
+              cache: GenerationCache | None = None) -> ScanStats:
+    # Retain only observations confirmed by this pass under the epoch's writer lock.
+    previous = cache.copy() if cache is not None and trigger == "event" else None
+    if cache is not None:
+        cache.clear()
+    confirmed: GenerationCache = {}
     start = time.monotonic()
     wall = time.time()
     stats = ScanStats()
@@ -118,7 +151,7 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
     refs.sort(key=lambda r: not r.inbox)
     full_scan = trigger in ("manual", "periodic", "bootstrap")
     needs_view = any(state and (state.unread or state.armed) for state in prior.values())
-    owners = process.snapshot(refs)
+    owners = process.candidates_by_root(refs)
     viewed = visible(server, refs, clients) if needs_view or any(r.inbox for r in refs) else set()
     changes = []
     next_cursor = ""
@@ -127,9 +160,9 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
             next_cursor = ",".join(r.pane for r in refs[index:])
             stats.deferred = len(refs) - index
             break
-        owner = process.identify(ref, owners)
+        owner = process.identify(ref, owners[ref.root])
         state = sample(server, ref, owner, prior[ref.pane], ref.pane in viewed,
-                       full_scan or bool(cursor), stats, wall)
+                       full_scan or bool(cursor), stats, wall, previous, confirmed)
         stats.pending |= bool(state and state.needs_followup)
         commands = updates(ref, state, isinstance(owner, Absent))
         if commands:
@@ -140,12 +173,12 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
         # Submissions share only this final compare-and-consume section.
         with server.writer(inbox=True):
             fresh = {r.pane: r for r in inventory.read(server, verify=True)}
-            snapshot = process.snapshot([fresh[r.pane] for r, *_ in changes if r.pane in fresh])
+            snapshot = process.candidates_by_root([fresh[r.pane] for r, *_ in changes if r.pane in fresh])
             batch = []
             for ref, owner, commands in changes:
                 current = fresh.get(ref.pane)
                 if (not current or current.root != ref.root or current.inbox != ref.inbox
-                        or process.identify(current, snapshot) != owner):
+                        or process.identify(current, snapshot[current.root]) != owner):
                     stats.stale += 1
                     continue
                 batch.extend([*server.pane_write(ref, commands), ";"])
@@ -184,4 +217,6 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
     if prior_clean != settled:
         summary.append(f"set -s @am_scan_clean {settled}")
     server.publish(*summary)
+    if cache is not None and not (stats.failures or stats.stale):
+        cache.update(confirmed)
     return stats

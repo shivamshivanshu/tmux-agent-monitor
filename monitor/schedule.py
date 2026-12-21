@@ -7,8 +7,12 @@ import shlex
 import subprocess
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .tmux import Server
+
+if TYPE_CHECKING:
+    from .scan import GenerationCache
 
 CLI = str(Path(__file__).resolve().parents[1] / "bin/agent-monitor")
 WATCH = "@am_watch::#{W:#{window_id}#{P:#{pane_id}-#{pane_current_command}-#{?#{@am_ignore},_,#{pane_output_generation}}|}}"
@@ -92,7 +96,8 @@ def worker(server: Server) -> None:
     with server.worker():
         count_launch(server)
         server.publish(f"set -s @am_worker {os.getpid()}")
-        fire(server, "bootstrap", "")
+        cache: GenerationCache = {}
+        fire(server, "bootstrap", "", cache=cache)
         idle = "#{&&:" + server.guard + ",#{!:#{@am_queued}}}"
         timeout = interval(server.call("show", "-sqv", "@am_backend")) + 2
         while True:
@@ -104,10 +109,10 @@ def worker(server: Server) -> None:
             except subprocess.CalledProcessError:
                 return
             time.sleep(0.06)
-            fire(server, "wake", "")
+            fire(server, "wake", "", cache=cache)
 
 
-def fire(server: Server, trigger: str, ticket: str) -> None:
+def fire(server: Server, trigger: str, ticket: str, *, cache: GenerationCache | None = None) -> None:
     from .scan import reconcile
 
     if trigger not in ("bootstrap", "wake"):
@@ -137,16 +142,17 @@ def fire(server: Server, trigger: str, ticket: str) -> None:
             arm(server, "periodic", interval(backend))
         # With exit-empty off the timer must survive, but list-panes has no target.
         if not sessions:
+            if cache is not None:
+                cache.clear()
             return
         start = time.monotonic()
         if trigger != "follow":
             watch(server, backend, sessions)
+        temporary = None
         if session_side == "1":
             from . import sidebar
             temporary = sidebar.sync(server)
-            stats = reconcile(server, trigger, temporary=temporary)
-        else:
-            stats = reconcile(server, trigger)
+        stats = reconcile(server, trigger, temporary=temporary, cache=cache)
         if trigger in ("periodic", "bootstrap"):
             cleanup_clients(server)
         again = stats.pending or stats.deferred or stats.stale or trigger == "bootstrap"
@@ -163,10 +169,12 @@ def fire(server: Server, trigger: str, ticket: str) -> None:
 
 
 def cleanup_clients(server: Server) -> None:
-    from .inventory import clients
+    from .inventory import CLIENTS, parse_clients
 
-    active = {c.key for c in clients(server)}
-    for line in server.call("show", "-s").splitlines():
+    output = server.call("show", "-s", ";", "display", "-p", "clients", ";", *CLIENTS)
+    options, viewers = output.rsplit("\nclients", 1)
+    active = {c.key for c in parse_clients(viewers)}
+    for line in options.splitlines():
         name = line.partition(" ")[0]
         match = re.fullmatch(r"@am_(?:origin|picker)_(\d+_\d+)", name)
         if match and match[1] not in active:
