@@ -76,7 +76,7 @@ def sample(server: Server, ref: PaneRef, owner: Identity | Unknown | Absent, pri
                 and (prior.width, prior.height) == (ref.width, ref.height)
                 and not prior.needs_followup):
             if prior.generation == ref.generation:
-                return replace(prior, unread=prior.unread and not viewed)
+                return replace(prior, unread=False) if prior.unread and viewed else prior
             if previous is not None and prior.generation is not None:
                 key = Observation(server.epoch, ref.pane, ref.root, owner, ref.width, ref.height, ref.record)
                 if previous.get(key) == ref.generation:
@@ -102,8 +102,11 @@ def sample(server: Server, ref: PaneRef, owner: Identity | Unknown | Absent, pri
     return replace(state, generation=ref.generation, width=ref.width, height=ref.height)
 
 
-def updates(ref: PaneRef, state: PaneState | None, ignored: bool) -> list[str]:
-    token = codec.encode(state) if state else ""
+def updates(ref: PaneRef, prior: PaneState | None, state: PaneState | None, ignored: bool) -> list[str]:
+    if state is None:
+        token = ""
+    else:
+        token = ref.record if state is prior else codec.encode(state)
     mark = state.mark if state else ""
     changes = []
     for name, before, after in (("record", ref.record, token), ("mark", ref.mark, mark),
@@ -164,7 +167,7 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
         state = sample(server, ref, owner, prior[ref.pane], ref.pane in viewed,
                        full_scan or bool(cursor), stats, wall, previous, confirmed)
         stats.pending |= bool(state and state.needs_followup)
-        commands = updates(ref, state, isinstance(owner, Absent))
+        commands = updates(ref, prior[ref.pane], state, isinstance(owner, Absent))
         if commands:
             changes.append((ref, owner, commands))
             marks[ref.pane] = state.mark if state else ""

@@ -268,7 +268,7 @@ class PickerTest(TmuxTest):
                     current = next(responses)
                     if current == "timeout":
                         raise TmuxError("timeout")
-                    return f"{current} @0 {identity}"
+                    return super().call(*args[:3], f"{current} @0 {identity}", *args[4:])
                 return super().call(*args)
 
         screen = Mock()

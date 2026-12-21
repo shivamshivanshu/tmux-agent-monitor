@@ -162,7 +162,7 @@ class Picker:
         self.groups: dict[str, str] = {}
 
     def matches(self, row: Row) -> bool:
-        if self.attention and row.state.mark not in ("W", "D"):
+        if self.attention and not row.state.needs_attention:
             return False
         if self.peek and row.state.phase in (Phase.UNKNOWN, Phase.SUSPENDED):
             return False
@@ -176,17 +176,18 @@ class Picker:
             return
         if time.monotonic() >= self.labels.expires:
             self.labels = labels.Labels(self.server)
-        rows = [row for row in inventory.rows(self.server) if self.matches(row)]
-        self.labels.prepare(rows)
+        rows = sorted(filter(self.matches, inventory.rows(self.server)), key=navigate.priority)
+        named = [(row, labels.custom(row)) for row in rows]
+        self.labels.prepare([row for row, label in named if self.group or not label])
         items = []
-        for row in sorted(rows, key=navigate.priority):
+        for row, label in named:
             aliases = (navigate.preferred(row.ref, self.client),)
             if self.group and not self.peek:
                 aliases = row.ref.aliases
             elif self.peek and self.selected and self.selected.row.key == row.key:
                 aliases = tuple(a for a in row.ref.aliases if a.session == self.selected.alias.session)
             for alias in aliases:
-                name = self.labels.name(row, alias)
+                name = label or self.labels.name(row, alias)
                 if self.group and not name.startswith(self.labels.session(alias.session) + ":"):
                     name = self.labels.session(alias.session) + " " + name
                 if self.query.casefold() in (name + " " + row.state.kind.value).casefold():

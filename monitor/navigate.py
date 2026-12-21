@@ -27,7 +27,7 @@ def choose(rows: list[Row], client: Client, action: str) -> Row | None:
         return int(alias.session[1:]), int(alias.window[1:]), int(row.ref.pane[1:])
 
     if action == "attention":
-        order = sorted((r for r in rows if r.state.mark in ("W", "D")), key=priority)
+        order = sorted((r for r in rows if r.state.needs_attention), key=priority)
     else:
         order = sorted((r for r in rows if r.state.phase != Phase.SUSPENDED),
                        key=location, reverse=action == "previous")
@@ -108,7 +108,7 @@ def jump(server: Server, client: Client, row: Row, alias: Alias | None = None, *
         ref = live_ref(server, row)
         if attention_only:
             current = codec.decode(ref.record)
-            if not current or current.fingerprint != row.state.fingerprint or current.mark not in ("W", "D"):
+            if not current or current.fingerprint != row.state.fingerprint or not current.needs_attention:
                 return False
         choice = alias or preferred(ref, client)
         if not any(a.window == choice.window and a.session == choice.session for a in ref.aliases):

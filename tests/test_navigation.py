@@ -40,7 +40,7 @@ class NavigationTest(TmuxTest):
         waiting = [row for row in inventory.rows(self.server) if row.ref.pane == target]
         self.assertEqual(waiting[0].state.mark, "W")
         (self.s.home / target).write_text(WORK)
-        eventually(lambda: "Working" in self.s.run("capture-pane", "-pt", target))
+        self.s.capture_until(target, "Working")
         self.s.cli("scan")
         self.assertEqual(self.s.run("display", "-pt", target, "#{@am_mark}"), "R")
         args = Namespace(command="jump", action="attention", client=client.name, source=None)

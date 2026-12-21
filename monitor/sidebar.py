@@ -379,11 +379,12 @@ def run(server: Server, session: str, nonce: str) -> None:
         fmt = server.guard + " #{window_id} #{" + name + "}"
         while True:
             try:
-                live = server.call("display", "-pt", pane, fmt)
+                result = server.call("display", "-pt", pane, fmt, ";", *inventory.CLIENTS)
+                live, _, viewers = result.partition("\n")
                 current, wid, value = live.split(" ", 2)
                 if current != "1" or not claimed(value):
                     return
-                viewer = next((c for c in inventory.clients(server)
+                viewer = next((c for c in inventory.parse_clients(viewers)
                                if c.session == session and c.window == wid), None)
                 if not viewer:
                     time.sleep(0.2)

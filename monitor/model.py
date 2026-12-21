@@ -118,6 +118,10 @@ class PaneState:
         return self.ready is not None or self.uncertain is not None or self.redraw is not None
 
     @property
+    def needs_attention(self) -> bool:
+        return self.mark in ("W", "D")
+
+    @property
     def label_prefix(self) -> str:
         return self.fingerprint + "_"
 

@@ -264,16 +264,20 @@ def layout(server: Server, refs: list[PaneRef],
 
 def collect(server: Server) -> Capture:
     refs = inventory.read(server)
-    owners = process.snapshot(refs)
+    owners = process.candidates_by_root(refs)
+    server_prefix = prefix(server)
     live = read(path()).live
     chats = {}
 
     def visit_chat(ref: PaneRef, name: str, cwd: str, revision: str) -> None:
-        owner = process.identify(ref, owners)
-        if (ref.ignored or not isinstance(owner, Identity) or owner.stopped
-                or owner.group != owners[ref.root].foreground):
+        if ref.ignored:
             return
-        key = prefix(server) + ref.pane + ":" + owner.fingerprint
+        candidates = owners[ref.root]
+        owner = process.identify(ref, candidates)
+        if (not isinstance(owner, Identity) or owner.stopped
+                or owner.group != candidates[ref.root].foreground):
+            return
+        key = server_prefix + ref.pane + ":" + owner.fingerprint
         entry = live.get(key)
         if (entry and str(entry.revision) == revision and not conflicts(ref, owner, server.epoch, entry)
                 and os.path.isdir(cwd)):

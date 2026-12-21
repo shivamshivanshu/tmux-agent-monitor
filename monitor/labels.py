@@ -112,9 +112,6 @@ class Labels:
         return self.sessions.get(sid, sid)
 
     def name(self, row: Row, alias: Alias) -> str:
-        label = custom(row)
-        if label:
-            return label
         path = self.paths.get(row.key, "")
         if path not in self.projects:
             self.projects[path] = project(path) if os.path.isabs(path) else ""

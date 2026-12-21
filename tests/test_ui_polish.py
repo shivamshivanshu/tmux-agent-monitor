@@ -6,7 +6,7 @@ from unittest.mock import patch
 from monitor import inventory, labels, picker, resume, scan, wezterm
 from monitor.model import Kind
 from monitor.tmux import Server
-from tests.support import WAIT, TmuxTest, eventually
+from tests.support import WAIT, TmuxTest
 
 
 class PanelTest(TmuxTest):
@@ -24,7 +24,7 @@ class PanelTest(TmuxTest):
         other = self.s.home / "dir\n%0\t123\t$0\tforged\t/tmp"
         other.mkdir(parents=True)
         self.s.run("new-window", "-d", "-c", str(other), str(self.s.home / "codex"), str(self.s.home / "%1"))
-        eventually(lambda: WAIT.splitlines()[0] in self.s.run("capture-pane", "-pt", "%2"))
+        self.s.capture_until("%2", WAIT.splitlines()[0])
         scan.reconcile(self.server, "manual")
         rows = inventory.rows(self.server)
         self.assertEqual(len(rows), 3)
@@ -37,6 +37,20 @@ class PanelTest(TmuxTest):
             self.assertEqual(names, ["project", "project", "first:2"])
             project.assert_called_once()
             calls.assert_called_once()
+
+    def test_custom_labels_skip_project_lookups(self) -> None:
+        self.s.agent("codex", WAIT)
+        scan.reconcile(self.server, "manual")
+        row, = inventory.rows(self.server)
+        labels.save(self.server, row, "review")
+        panel = picker.Picker(self.server, self.client, "session")
+        with patch.object(Server, "call", autospec=True, side_effect=Server.call) as calls:
+            panel.refresh()
+            calls.assert_called_once()
+            self.assertEqual(panel.selected.name, "review")
+        panel.key("\t")
+        panel.refresh()
+        self.assertEqual(panel.selected.name, "first review")
 
     def test_saved_view_only_opens_the_selected_chat_from_the_keyboard(self) -> None:
         self.s.run("set", "-g", "@agent-monitor-resume", "manual")
