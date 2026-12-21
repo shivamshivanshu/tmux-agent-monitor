@@ -3,12 +3,25 @@ from __future__ import annotations
 import json
 import sys
 
-from monitor.inventory import clients, read
+from monitor.inventory import clients, read, scan_inputs
 from monitor.tmux import Server, TmuxError, bounded_read
 from tests.support import IDLE, TmuxTest
 
 
 class InventoryTest(TmuxTest):
+    def test_scan_snapshot_and_inbox_recheck(self) -> None:
+        self.s.run("set", "-s", "@am_cursor", "%1,%0", ";", "set", "-s", "@am_R", "1",
+                   ";", "set", "-pt", "%0", "@am_record", "x\nscan injected")
+        server = Server.connect(self.s.socket)
+        self.assertEqual(scan_inputs(server), (read(server), "%1,%0::1:", []))
+        self.s.attach()
+        self.s.attach()
+        self.assertEqual(scan_inputs(server), (read(server), "%1,%0::1:", clients(server)))
+        self.s.run("set", "-pt", "%0", "@am_inbox", "new")
+        current, = read(server)
+        fresh, = read(server, verify=True)
+        self.assertEqual((fresh.inbox, fresh.root, fresh.tty), ("new", current.root, current.tty))
+
     def test_linked_and_hostile_title(self) -> None:
         self.s.run("new-session", "-ds", "other", "sleep 600")
         self.s.run("link-window", "-s", "@0", "-t", "other:8")

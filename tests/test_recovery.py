@@ -16,7 +16,8 @@ class RecoveryTest(TmuxTest):
         server = Server.connect(self.s.socket)
 
         def viewed() -> bool:
-            return "%0" in scan.visible(server, inventory.read(server))
+            refs, _, clients = inventory.scan_inputs(server)
+            return "%0" in scan.visible(server, refs, clients)
 
         terminal.send(b"\033[O")
         eventually(lambda: not viewed())

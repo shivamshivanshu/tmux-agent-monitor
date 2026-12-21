@@ -21,8 +21,7 @@ class ScanStats:
     pending: bool = False
 
 
-def visible(server: Server, refs: list[PaneRef]) -> set[str]:
-    clients = inventory.clients(server)
+def visible(server: Server, refs: list[PaneRef], clients: list[inventory.Client]) -> set[str]:
     if not clients:
         return set()
     modes = {ref.pane for ref in refs if ref.mode}
@@ -98,9 +97,8 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET) -> ScanStats
     start = time.monotonic()
     wall = time.time()
     stats = ScanStats()
-    refs = inventory.read(server)
+    refs, meta, clients = inventory.scan_inputs(server)
     marks = {ref.pane: ref.mark for ref in refs}
-    meta = server.call("display", "-p", "#{@am_cursor}:#{@am_W}:#{@am_R}:#{@am_D}")
     cursor, *totals = meta.split(":")
     prior = {ref.pane: codec.decode(ref.record) for ref in refs}
     if cursor:
@@ -114,7 +112,7 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET) -> ScanStats
     full_scan = trigger in ("manual", "periodic", "bootstrap")
     needs_view = any(state and (state.unread or state.armed) for state in prior.values())
     owners = process.snapshot(refs)
-    viewed = visible(server, refs) if needs_view or any(r.inbox for r in refs) else set()
+    viewed = visible(server, refs, clients) if needs_view or any(r.inbox for r in refs) else set()
     changes = []
     next_cursor = ""
     for index, ref in enumerate(refs):
@@ -133,7 +131,7 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET) -> ScanStats
     if changes:
         # Submissions share only this final compare-and-consume section.
         with server.writer(inbox=True):
-            fresh = {r.pane: r for r in inventory.read(server)}
+            fresh = {r.pane: r for r in inventory.read(server, verify=True)}
             snapshot = process.snapshot([fresh[r.pane] for r, *_ in changes if r.pane in fresh])
             batch = []
             for ref, owner, commands in changes:

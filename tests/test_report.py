@@ -334,12 +334,12 @@ class Delivery(TmuxTest):
         server = Server.connect(self.s.socket)
         self.send("UserPromptSubmit")
         self.s.run("set", "-su", "@am_queued")
-        read = inventory.read
+        parse = inventory.parse_panes
         calls = 0
 
-        def overlap(server: Server) -> list[PaneRef]:
+        def overlap(output: str) -> list[PaneRef]:
             nonlocal calls
-            refs = read(server)
+            refs = parse(output)
             calls += 1
             if calls == 2:
                 marker = self.s.home / "competing"
@@ -351,7 +351,7 @@ class Delivery(TmuxTest):
             return refs
 
         with server.writer():
-            with patch.object(inventory, "read", overlap):
+            with patch.object(inventory, "parse_panes", overlap):
                 stats = scan.reconcile(server, "follow", budget=0)
             self.assertEqual(stats.deferred, 1)
             self.assertEqual(self.get("cursor"), "%1")

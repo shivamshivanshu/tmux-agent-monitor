@@ -21,6 +21,10 @@ def field(name: str) -> str:
 
 
 FORMAT = "\t".join(map(field, FIELDS))
+VERIFY_FORMAT = "\t".join(field(name) if not name.startswith("@") or name == "@am_inbox" else ""
+                          for name in FIELDS)
+CLIENTS = ("list-clients", "-F", "#{client_name} #{client_pid} #{client_created} #{session_id} #{window_id} "
+           "#{pane_id} #{client_control_mode} #{client_flags}")
 
 
 def parse_pane(line: str) -> PaneRef | None:
@@ -43,9 +47,13 @@ def read_pane(server: Server, pane: str) -> PaneRef | None:
     return ref if ref and ref.pane == pane else None
 
 
-def read(server: Server) -> list[PaneRef]:
+def read(server: Server, *, verify: bool = False) -> list[PaneRef]:
+    return parse_panes(server.call("list-panes", "-a", "-F", VERIFY_FORMAT if verify else FORMAT))
+
+
+def parse_panes(output: str) -> list[PaneRef]:
     panes: dict[str, PaneRef] = {}
-    for line in server.call("list-panes", "-a", "-F", FORMAT).splitlines():
+    for line in output.splitlines():
         ref = parse_pane(line)
         if not ref:
             continue
@@ -81,10 +89,12 @@ class Client:
 
 
 def clients(server: Server) -> list[Client]:
-    fmt = ("#{client_name} #{client_pid} #{client_created} #{session_id} #{window_id} "
-           "#{pane_id} #{client_control_mode} #{client_flags}")
+    return parse_clients(server.call(*CLIENTS))
+
+
+def parse_clients(output: str) -> list[Client]:
     result = []
-    for line in server.call("list-clients", "-F", fmt).splitlines():
+    for line in output.splitlines():
         parts = line.split(" ", 7)
         if len(parts) != 8:
             continue
@@ -96,3 +106,11 @@ def clients(server: Server) -> list[Client]:
         result.append(Client(name, int(pid), int(created), sid, wid, pane,
                              "focused" in flags.split(",")))
     return result
+
+
+def scan_inputs(server: Server) -> tuple[list[PaneRef], str, list[Client]]:
+    output = server.call("list-panes", "-a", "-F", FORMAT, ";", "display", "-p", "clients", ";",
+                         *CLIENTS, ";", "display", "-p", "scan #{@am_cursor}:#{@am_W}:#{@am_R}:#{@am_D}")
+    panes, rest = output.split("\nclients", 1)
+    viewers, meta = rest.split("\nscan ", 1)
+    return parse_panes(panes), meta, parse_clients(viewers)
