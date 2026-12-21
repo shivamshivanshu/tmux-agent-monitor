@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import os
+import re
+import selectors
+import stat
+import subprocess
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Iterator
+
+from .model import MAX_FRAME, PaneRef, Screen
+
+TIMEOUT = 0.3
+
+
+class TmuxError(RuntimeError):
+    pass
+
+
+def inherited() -> tuple[str, int]:
+    fields = os.environ.get("TMUX", "").rsplit(",", 2)
+    if len(fields) != 3 or not fields[1].isdigit() or (fields[2] != "-1" and not fields[2].isdigit()):
+        return "", 0
+    return fields[0], int(fields[1])
+
+
+def bounded_read(cmd: list[str], limit: int) -> str:
+    deadline = time.monotonic() + TIMEOUT
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        assert proc.stdout is not None
+        try:
+            data = bytearray()
+            with selectors.DefaultSelector() as selector:
+                selector.register(proc.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not selector.select(remaining):
+                        raise TmuxError("capture timeout")
+                    block = os.read(proc.stdout.fileno(), min(16384, limit + 1 - len(data)))
+                    if not block:
+                        break
+                    data.extend(block)
+                    if len(data) > limit:
+                        raise TmuxError("capture too large")
+            if proc.wait(timeout=max(0, deadline - time.monotonic())):
+                raise TmuxError("capture unavailable")
+            return data.decode("utf-8", "replace")
+        except subprocess.TimeoutExpired:
+            raise TmuxError("capture timeout") from None
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+@dataclass(frozen=True)
+class Server:
+    socket: str
+    pid: int
+    version: str
+    epoch: str
+    deadline: float | None = None
+
+    @classmethod
+    def connect(cls, socket: str | None = None, *, deadline: float | None = None) -> Server:
+        path, expected = inherited()
+        if not socket and not path:
+            raise TmuxError("run inside tmux or specify -S socket")
+        provisional = cls(socket or path, 0, "", "", deadline)
+        info = provisional.call("display-message", "-p", "#{pid} #{version} #{@am_epoch} #{socket_path}")
+        pid, version, epoch, actual = info.split(" ", 3)
+        if not socket and (int(pid) != expected or actual != path):
+            raise TmuxError("stale TMUX server")
+        match = re.match(r"(\d+)\.(\d+)", version)
+        if not match or tuple(map(int, match.groups())) < (3, 7):
+            raise TmuxError("agent-monitor needs tmux server 3.7 or newer")
+        if not re.fullmatch(r"(?:[a-f0-9]{24})?", epoch):
+            raise TmuxError("invalid monitor epoch")
+        return cls(actual, int(pid), version, epoch, deadline)
+
+    @property
+    def cmd(self) -> list[str]:
+        return ["tmux", "-N", "-S", self.socket]
+
+    def timeout(self) -> float:
+        if self.deadline is None:
+            return TIMEOUT
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TmuxError("report timeout")
+        return remaining
+
+    def call(self, *args: str) -> str:
+        try:
+            return subprocess.run([*self.cmd, *args], check=True, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, timeout=self.timeout()).stdout.decode(
+                                      "utf-8", "replace").removesuffix("\n")
+        except subprocess.TimeoutExpired:
+            raise TmuxError("tmux timeout") from None
+        except subprocess.CalledProcessError as error:
+            raise TmuxError(f"tmux {args[0]} failed ({error.returncode})") from None
+
+    def current(self) -> bool:
+        return self.call("display-message", "-p", "#{pid}:#{@am_epoch}") == f"{self.pid}:{self.epoch}"
+
+    @property
+    def guard(self) -> str:
+        return "#{==:#{pid}:#{@am_epoch}," + f"{self.pid}:{self.epoch}" + "}"
+
+    def publish(self, *commands: str) -> None:
+        if commands:
+            self.call("if-shell", "-F", self.guard, " ; ".join(commands))
+
+    def pane_write(self, ref: PaneRef, commands: list[str]) -> list[str]:
+        root = "#{==:#{pane_pid}," + str(ref.root) + "}"
+        return ["if-shell", "-F", "-t", ref.pane, "#{&&:" + self.guard + "," + root + "}",
+                " ; ".join(commands)]
+
+    @contextmanager
+    def writer(self, *, inbox: bool = False) -> Iterator[None]:
+        directory = f"/tmp/tmux-agent-monitor-{os.getuid()}"
+        try:
+            os.mkdir(directory, 0o700)
+        except FileExistsError:
+            pass
+        info = os.lstat(directory)
+        if info.st_uid != os.getuid() or info.st_mode != stat.S_IFDIR | 0o700:
+            raise TmuxError("unsafe monitor lock directory")
+        key = hashlib.sha256(os.fsencode(self.socket)).hexdigest()
+        path = f"{directory}/{key}-{self.pid}"
+        if inbox:
+            path += "-inbox"
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            info = os.fstat(fd)
+            if info.st_uid != os.getuid() or info.st_mode != stat.S_IFREG | 0o600 or info.st_nlink != 1:
+                raise TmuxError("unsafe monitor lock file")
+            if self.deadline is None:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            else:
+                while True:
+                    self.timeout()
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        time.sleep(0.002)
+            if not self.current():
+                raise TmuxError("server or installation changed")
+            yield
+        finally:
+            os.close(fd)
+
+    def viewport(self, ref: PaneRef, preview: bool = False, title_hint: bool = False) -> Screen:
+        capture = [*self.cmd, "capture-pane", "-p", "-t", ref.pane]
+        if preview:
+            capture += ["-S", str(max(0, ref.height - 20))]
+        text = bounded_read(capture, MAX_FRAME)
+        if preview:
+            return Screen("\n".join(text.splitlines()[-20:]))
+        lines = text.splitlines()
+        if len(lines) > 52:
+            text = "\n".join(lines[:20] + [""] + lines[-32:])
+        if not title_hint:
+            return Screen(text)
+        title = bounded_read([*self.cmd, "display-message", "-pt", ref.pane, "#{pane_title}"], 4096)
+        return Screen(text, title.rstrip())

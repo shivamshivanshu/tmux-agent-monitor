@@ -1,0 +1,211 @@
+# tmux-agent-monitor
+
+Find Claude Code and Codex panes across sessions on one tmux server. Press **prefix + B**
+to see the agents in a right-side popup, or **prefix + A** to jump to the
+next one that needs attention.
+
+The monitor uses the same per-pane state for the picker and the colored
+block beside each window name. If several agents share a window, the first
+matching row below determines its color.
+
+| Block | Picker | Meaning |
+| --- | --- | --- |
+| Red | WAIT | An agent needs input |
+| Teal | DONE | A turn ended while you were away |
+| Amber | RUN | An agent is working |
+| None | IDLE, UNKNOWN, SUSPENDED | No active mark |
+
+DONE tells you a turn ended. Check the agent's output for success or failure.
+
+## Installation
+
+Requires tmux **3.7 or later** on the server and Python **3.9 or later** on
+PATH, including curses for popups. The monitor reads foreground processes and
+visible terminal controls. It works without agent hooks or a separate daemon.
+Only the [optional hooks](#optional-agent-hooks) send desktop notifications.
+
+### Try it in a running session
+
+From inside tmux, run these commands at the root of the checkout.
+
+```sh
+./agent-monitor.tmux
+bin/agent-monitor doctor
+bin/agent-monitor list
+```
+
+Press your tmux prefix, then uppercase **B**. Close the popup with **q**.
+If you use the default tmux prefix, the full shortcut is **Ctrl-B**, then **B**.
+
+### Start automatically
+
+Choose one startup method.
+
+**With TPM**, replace `OWNER` with the GitHub account that hosts your copy.
+Put this line before TPM starts in `~/.tmux.conf`, reload the file and press
+your prefix followed by uppercase **I** to install.
+
+```tmux
+set -g @plugin 'OWNER/tmux-agent-monitor'
+```
+
+**With a local checkout**, clone or symlink the repository at
+`~/.tmux/plugins/tmux-agent-monitor` and add this line to `~/.tmux.conf`.
+If you also use TPM, place it after TPM starts.
+
+```tmux
+run-shell -b '"$HOME/.tmux/plugins/tmux-agent-monitor/agent-monitor.tmux"'
+```
+
+Background startup lets tmux create the first pane before the monitor probes
+for output generation support. If `doctor` reports polling on tmux 3.8 or
+later, rerun `./agent-monitor.tmux` from the checkout inside an existing pane.
+
+### Uninstall
+
+Remove the startup entry and run `bin/agent-monitor disable` from the
+checkout inside the target server before deleting it. This removes the
+monitor's tmux hooks, bindings, labels, return locations, pane records and
+status decorations. Sessions and agents keep running. If you installed agent
+hooks, disable those separately before removing the checkout.
+
+## Controls
+
+Use your existing tmux prefix, followed by one uppercase key.
+
+| Key | Action | Setting suffix |
+| --- | --- | --- |
+| A | Cycle oldest waiting requests, then unseen completions | attention |
+| B | Toggle the right-side panel, including during filtering | side |
+| G | Open the wide picker | picker |
+| J / K | Next / previous agent by stable ID | next / previous |
+| V | Preview the last 20 visible rows, starting with another agent | peek |
+| Q | Return to the pane where the chain of jumps started | back |
+| N | Name the current agent, blank to reset | label |
+
+In either list, use j/k or arrows, Enter to jump, / to filter, Tab to group by
+session, v to preview, n to name and ? for help. Escape or q dismisses in
+command mode. The side list owns keyboard input while open. Ctrl-letter and
+single-character prefixes support the repeat-to-close chord. Preview refreshes
+at most twice a second and never acknowledges the target. Naming accepts up to
+48 display cells. The picker looks up project and branch locally on demand.
+
+Navigation targets the invoking client. Clients on the same session share the
+active window. Two sessions linked to the same window can also share the
+active split. The server counts each physical pane once. The first successful
+jump records an origin for that client until Q, disconnect, reload or disable.
+
+## Status and configuration
+
+The status line shows server-wide counts for waiting (W), unseen completions
+(D) and running (R) when space permits.
+
+Place settings before startup, then reload. All are global session options.
+
+```tmux
+set -g @agent-monitor-style auto
+set -g @agent-monitor-summary on
+set -g @agent-monitor-key-side B
+set -g @agent-monitor-key-peek none
+set -g @agent-monitor-diagnostics off
+```
+
+Key suffixes are in the table. Choose A–Z except M, or `none`. Occupied keys
+are skipped. Check `doctor` for conflicts. Style `auto` replaces the exact
+legacy Gruvbox suffix, skips unfamiliar legacy references and otherwise
+appends a strip. Style `strip` forces the strip. Style `off` disables both
+decorations. Per-window overrides win. Custom formats can use
+`#{?#{m:*W*,#{P:#{@am_mark}}},#[bg=#fb4934]  #[default],}` for a waiting strip.
+The picker, strip and counts use the same per-pane state.
+
+## Optional agent hooks
+
+Use **one registration per event**. If your existing hook commands forward
+to `bin/agent-monitor-hook`, skip the marketplace installation to avoid
+duplicate reports and desktop alerts.
+
+The hooks look for the first existing checkout directory in
+`~/.tmux/plugins/tmux-agent-monitor` and
+`${XDG_CONFIG_HOME:-$HOME/.config}/tmux/plugins/tmux-agent-monitor`.
+For a different location, set the following in your login environment before
+starting tmux and the agents.
+
+```sh
+export TMUX_AGENT_MONITOR_DIR="/absolute/path/to/tmux-agent-monitor"
+```
+
+Setting the variable disables fallback. An invalid path or missing entry point
+silently skips the hook. The plugin runs code from the checkout on each event,
+so changes to that code apply immediately.
+
+For a fresh install, run the pair for each agent you use from this repo root.
+
+```sh
+claude plugin marketplace add "$PWD"
+claude plugin install monitor-hooks@tmux-agent-monitor
+
+codex plugin marketplace add "$PWD"
+codex plugin add monitor-hooks@tmux-agent-monitor
+```
+
+Restart the agents. Check `claude plugin details monitor-hooks@tmux-agent-monitor`
+and review and trust the Codex commands in `/hooks`. Recheck after plugin changes.
+Expect five hooks per agent. `UserPromptSubmit` and `PostToolUse` signal work,
+`Stop` can confirm completion and `SessionEnd` releases a matching session.
+The fifth hook sends one OSC 9 toast for Claude `Notification` of type
+`permission_prompt` or `elicitation_dialog`, or Codex `PermissionRequest`.
+Codex requests trigger a screen check because approval can be automatic.
+
+Toasts go directly to the attached tmux client's terminal or to the controlling
+terminal outside tmux. They include the working directory basename and message
+when supplied. A detached session has no toast destination. The monitor stores
+only event metadata and hashed identities from reports. It ignores reports it
+can't attribute to a live agent and continues sampling the screen.
+
+To roll back to screen detection alone, disable the hook plugin or remove the
+corresponding user registrations, restart the agents and verify their hooks.
+Disable the old registration before switching between plugins. Disabling the
+tmux monitor alone leaves the agent hooks and their toasts active.
+
+## Diagnostics and limits
+
+```sh
+bin/agent-monitor list --json
+bin/agent-monitor explain %1 --json
+bin/agent-monitor scan
+bin/agent-monitor -S /path/to/socket jump attention --client /dev/pts/3
+```
+
+Use `-S` before the command outside tmux. Without an explicit client, jumps
+require a single interactive viewer of the invoking pane on the same server.
+JSON v1 exposes stable IDs, alias indices, kind, phase, unread, timestamp and
+rule provenance. It excludes labels, paths, prompts and titles. To see opt-in
+aggregate counters use `tmux show-options -s | grep '^@am_'` locally. Avoid
+sharing raw tmux options, which include configuration and encoded metadata.
+
+3.8+ uses session monitor hooks and a 10-second recovery pass. The fallback
+polls every two seconds. Run `scan` for immediate reconciliation and reload
+if doctor shows a missing heartbeat. Sampling can miss short prompts, hidden
+processes, renamed binaries, nested terminals and opaque wrappers. The monitor checks for the exact
+process names `claude` and `codex` and their supported script launchers. Capture is bounded to 64 KiB, with no history
+or persistent screen log. A changed UI can remain unknown. An uncertain frame
+holds the old display for up to five seconds and breaks completion tracking.
+Without hook evidence, two ready observations at least 500 ms apart confirm
+completion. The selected pane of any interactive viewer clears unread outside
+copy mode and this plugin's popups. With focus reporting enabled the client
+must also be focused.
+No monitor state survives a server restart.
+
+## Local verification
+
+```sh
+sh -n agent-monitor.tmux
+python3 -m unittest discover -s tests -t .
+```
+
+Tests use disposable home directories, tmux sockets, simulated agents and
+real terminal devices. The TPM test skips when `~/.tmux/plugins/tpm` is absent.
+
+See [benchmarks](docs/benchmarks.md) for the measurement procedure, timings
+and CPU overhead. The scanner uses procfs on Linux and system ps on macOS.
+The macOS adapter and SSH latency have not been verified.

@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from .model import Absent, Identity, Kind, PaneRef, Unknown
+
+NAMES = {kind.value: kind for kind in Kind}
+INTERPRETER = re.compile(r"(?:python(?:3(?:\.\d+)?)?|node|bash|sh|zsh)")
+SKIP = {"exec", "e", "app-server", "mcp-server", "review", "login", "logout", "sandbox",
+        "mcp", "completion", "apply", "debug", "features", "plugin", "update", "doctor"}
+
+
+@dataclass(frozen=True)
+class Process:
+    pid: int
+    parent: int
+    group: int
+    tty: str
+    foreground: int
+    state: str
+    start: str
+    name: str
+    kind: Kind | None = None
+    evidence: str = ""
+    headless: bool = False
+
+
+def parse_stat(line: str) -> Process:
+    name, tail = line.rsplit(")", 1)
+    pid, comm = name.split(" (", 1)
+    fields = tail.split()
+    return Process(int(pid), int(fields[1]), int(fields[2]), fields[4], int(fields[5]),
+                   fields[0], fields[19], comm)
+
+
+VALUE_OPTIONS = {"-c", "--config", "-m", "--model", "-C", "--cd", "-a", "--ask-for-approval",
+                 "-s", "--sandbox", "-p", "--profile", "--add-dir", "--enable", "--disable",
+                 "--local-provider", "--image", "-i", "--remote", "--remote-auth-token-env"}
+
+
+def subcommand(flags: list[str]) -> str:
+    args = iter(flags)
+    for arg in args:
+        if arg == "--":
+            break
+        if arg in VALUE_OPTIONS:
+            next(args, None)
+        elif not arg.startswith("-"):
+            return arg
+    return ""
+
+
+def recognize(proc: Process, args: list[str]) -> Process:
+    if not args:
+        return proc
+    name = os.path.basename(proc.name)
+    evidence = "native"
+    if INTERPRETER.fullmatch(name):
+        if len(args) < 2 or args[1].startswith("-"):
+            return proc
+        name = os.path.basename(args[1]).removesuffix(".js")
+        args = args[1:]
+        evidence = "script"
+    kind = NAMES.get(name)
+    if not kind:
+        return proc
+    flags = args[1:]
+    if kind == Kind.CLAUDE and any(a in ("-p", "--print") or a.startswith("--print=") for a in flags):
+        return replace(proc, headless=True)
+    if (flags and flags[0] in SKIP) or any(a in {"--version", "-V", "-h", "--help"} for a in flags):
+        return replace(proc, headless=True)
+    if kind == Kind.CODEX and subcommand(flags) in SKIP:
+        return replace(proc, headless=True)
+    return replace(proc, kind=kind, evidence=evidence)
+
+
+def linux_process(base: Path) -> Process:
+    if base.stat().st_uid != os.getuid():
+        raise PermissionError("different user")
+    proc = parse_stat((base / "stat").read_text(errors="replace"))
+    if proc.state not in "ZX" and (proc.name in NAMES or INTERPRETER.fullmatch(proc.name)
+                                  or proc.name[:1].isdigit()):
+        with (base / "cmdline").open("rb") as command:
+            raw = command.read(32769)
+        if len(raw) > 32768:
+            raise PermissionError("incomplete arguments")
+        proc = recognize(proc, os.fsdecode(raw).rstrip("\0").split("\0"))
+    return proc
+
+
+def linux_tree(root: int) -> dict[int, Process]:
+    result = {}
+    queue = [root]
+    while queue:
+        pid = queue.pop()
+        if pid in result:
+            continue
+        base = Path("/proc") / str(pid)
+        try:
+            proc = linux_process(base)
+            result[pid] = proc
+            if not proc.kind or proc.group != proc.foreground:
+                for thread in (base / "task").iterdir():
+                    try:
+                        queue.extend(map(int, (thread / "children").read_text().split()))
+                    except FileNotFoundError:
+                        continue
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    return result
+
+
+def bsd_snapshot(timeout: float = 0.3) -> dict[int, Process]:
+    fmt = "pid=,ppid=,pgid=,tpgid=,tty=,state=,lstart=,ucomm=,args="
+    output = subprocess.run(["ps", "-ww", "-U", str(os.getuid()), "-o", fmt],
+                            check=True, capture_output=True, env=dict(os.environ, LC_ALL="C"),
+                            timeout=timeout).stdout.decode("utf-8", "replace")
+    result = {}
+    for line in output.splitlines():
+        fields = line.split(None, 12)
+        if len(fields) != 13:
+            continue
+        pid, parent, group, foreground, tty, state = fields[:6]
+        proc = Process(int(pid), int(parent), int(group), tty, int(foreground),
+                       state[0], " ".join(fields[6:11]), fields[11])
+        result[proc.pid] = recognize(proc, fields[12].split())
+    return result
+
+
+def snapshot(refs: list[PaneRef]) -> dict[int, Process]:
+    if sys.platform == "darwin":
+        try:
+            return bsd_snapshot()
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return {}
+    result = {}
+    for ref in refs:
+        if ref.dead:
+            continue
+        try:
+            result.update(linux_tree(ref.root))
+        except (OSError, ValueError, IndexError):
+            continue
+    return result
+
+
+def root_key(proc: Process) -> str:
+    return hashlib.sha256(f"{proc.tty}:{proc.pid}:{proc.start}".encode()).hexdigest()[:32]
+
+
+def identify(ref: PaneRef, processes: dict[int, Process]) -> Identity | Absent | Unknown:
+    if ref.dead:
+        return Absent("dead")
+    root = processes.get(ref.root)
+    if not root:
+        return Unknown("inaccessible")
+    if root.state in "ZX":
+        return Absent("exited")
+    try:
+        tty = os.path.basename(ref.tty) if sys.platform == "darwin" else str(os.stat(ref.tty).st_rdev)
+    except OSError:
+        return Unknown("tty-unavailable")
+    if root.tty != tty or root.foreground <= 0:
+        return Unknown("tty-mismatch")
+    stopped = None
+    ambiguous = False
+    for proc in processes.values():
+        if proc.tty != tty or proc.state in "ZX":
+            continue
+        if proc.group != root.foreground and proc.state not in "Tt":
+            continue
+        if re.fullmatch(r"\d+\.\d+\.\d+", proc.name):
+            ambiguous = True
+        node = proc
+        owner = None
+        visited = set()
+        while node.pid not in visited and node.tty == tty:
+            visited.add(node.pid)
+            if node.kind and node.state not in "ZX":
+                owner = node
+            if node.pid == root.pid or node.parent not in processes:
+                break
+            node = processes[node.parent]
+        if node.pid != root.pid or not owner or not owner.kind:
+            continue
+        token = hashlib.sha256((root_key(root) + root_key(owner)).encode()).hexdigest()[:32]
+        identity = Identity(owner.kind, token, owner.pid, owner.group, owner.evidence,
+                            owner.state in "Tt")
+        if identity.stopped:
+            stopped = identity
+        elif proc.group == root.foreground:
+            return identity
+    if ambiguous and not stopped:
+        return Unknown("unverified-launcher")
+    return stopped or Absent("no-foreground-agent")
+
+
+def reporter(ref: PaneRef, kind: Kind, timeout: float) -> Identity | None:
+    processes = bsd_snapshot(timeout) if sys.platform == "darwin" else {}
+    pid = os.getppid()
+    chain = {}
+    for _ in range(32):
+        if pid <= 1 or pid in chain:
+            return None
+        proc = (processes.get(pid) if sys.platform == "darwin"
+                else linux_process(Path("/proc") / str(pid)))
+        if not proc or proc.headless or proc.state in "ZXtT":
+            return None
+        chain[pid] = proc
+        if pid == ref.root:
+            break
+        pid = proc.parent
+    owner = identify(ref, chain)
+    if not isinstance(owner, Identity) or owner.kind != kind:
+        return None
+    root = chain[ref.root]
+    if owner.group != root.foreground:
+        return None
+    for proc in chain.values():
+        if proc.pid == owner.pid:
+            return owner
+        if proc.kind or proc.tty != root.tty:
+            return None
+    return None

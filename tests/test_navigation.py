@@ -1,0 +1,46 @@
+from __future__ import annotations
+
+import os
+import subprocess
+
+from monitor.inventory import clients
+from monitor.tmux import Server
+from tests.support import CLAUDE, CLI, WAIT, Scratch, TmuxTest, eventually
+
+
+class NavigationTest(TmuxTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.s.run("new", "-ds", "two", "sleep 600")
+        self.s.run("new", "-ds", "three", "sleep 600")
+        self.s.agent("codex", WAIT, "%1")
+        self.s.agent("claude", CLAUDE, "%2")
+        self.s.cli("install")
+        eventually(lambda: self.s.run("display", "-p", "#{@am_W}") == "2")
+        self.client = self.s.attach()
+        self.server = Server.connect(self.s.socket)
+
+    def test_chain_return_two_clients_and_origin_replacement(self) -> None:
+        other = self.s.attach("three")
+        for key, pane in [(b"A", "%1"), (b"J", "%2"), (b"K", "%1"), (b"Q", "%0"), (b"A", "%1")]:
+            self.client.send(b"\x02" + key)
+            eventually(lambda: {c.name: c.pane for c in clients(self.server)}
+                       == {self.client.name: pane, other.name: "%2"})
+        self.s.run("respawn-pane", "-kt", "%0", "sleep 600")
+        self.client.send(b"\x02Q")
+        eventually(lambda: "@am_origin_" not in self.s.run("show", "-s"))
+        self.assertEqual({c.name: c.pane for c in clients(self.server)}[self.client.name], "%1")
+
+    def test_cross_server_and_ambiguous_invocation(self) -> None:
+        other = Scratch()
+        self.addCleanup(other.close)
+        other.start()
+        pid = other.run("display", "-p", "#{pid}")
+        for path, server_pid in [(other.socket, pid), (self.server.socket, self.server.pid)]:
+            if path == self.server.socket:
+                self.s.attach()
+            result = subprocess.run([str(CLI), "-S", self.s.socket, "jump", "attention"],
+                                    env=dict(self.s.env, TMUX=f"{path},{server_pid},0", TMUX_PANE="%0"),
+                                    capture_output=True, timeout=3)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(all(c.pane == "%0" for c in clients(self.server)))

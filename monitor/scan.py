@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+import os
+import time
+from dataclasses import dataclass, replace
+
+from . import codec, inventory, process, reduce, report, rules
+from .model import Absent, Evidence, Identity, PaneRef, PaneState, Phase, Unknown
+from .tmux import Server, TmuxError
+
+BUDGET = 0.75
+
+
+@dataclass
+class ScanStats:
+    candidates: int = 0
+    captures: int = 0
+    stale: int = 0
+    failures: int = 0
+    deferred: int = 0
+    pending: bool = False
+
+
+def visible(server: Server, refs: list[PaneRef]) -> set[str]:
+    clients = inventory.clients(server)
+    if not clients:
+        return set()
+    modes = {ref.pane for ref in refs if ref.mode}
+    fmt = " ".join("#{@am_picker_" + client.key + "}" for client in clients)
+    flags = server.call("display", "-p", "#{focus-events} " + fmt).split(" ")
+    focus = flags[0] == "1"
+    viewed = set()
+    for client, pid in zip(clients, flags[1:]):
+        if client.pane in modes or (focus and not client.focused):
+            continue
+        if pid.isdigit():
+            try:
+                os.kill(int(pid), 0)
+                continue
+            except ProcessLookupError:
+                pass
+        viewed.add(client.pane)
+    return viewed
+
+
+def observe(server: Server, ref: PaneRef, identity: Identity | Unknown | Absent, title_hint: bool = False) -> Evidence:
+    if not isinstance(identity, Identity):
+        return Evidence(Phase.UNKNOWN, "unavailable", "process")
+    if identity.stopped:
+        return reduce.STOPPED
+    return rules.classify(identity, server.viewport(ref, title_hint=title_hint))
+
+
+def sample(server: Server, ref: PaneRef, owner: Identity | Unknown | Absent, prior: PaneState | None,
+           viewed: bool, full: bool, stats: ScanStats, wall: float) -> PaneState | None:
+    if isinstance(owner, Identity) and not owner.stopped:
+        stats.candidates += 1
+        if (not full and not ref.inbox and prior and owner.fingerprint == prior.fingerprint
+                and prior.phase not in (Phase.SUSPENDED, Phase.UNKNOWN)
+                and ref.generation is not None and prior.generation == ref.generation
+                and (prior.width, prior.height) == (ref.width, ref.height)
+                and not prior.needs_followup):
+            return replace(prior, unread=prior.unread and not viewed)
+        stats.captures += 1
+    try:
+        evidence = observe(server, ref, owner)
+    except TmuxError:
+        stats.failures += 1
+        evidence = Evidence(Phase.UNKNOWN, "capture-unavailable")
+    now = time.monotonic()
+    hint = (report.pending(ref.inbox, server.epoch, owner, prior, now)
+            if ref.inbox and isinstance(owner, Identity) else None)
+    state = reduce.step(prior, owner, evidence, now, viewed, wall, hint)
+    if state:
+        return replace(state, generation=ref.generation, width=ref.width, height=ref.height)
+    return None
+
+
+def updates(ref: PaneRef, state: PaneState | None, ignored: bool) -> list[str]:
+    token = codec.encode(state) if state else ""
+    mark = state.mark if state else ""
+    changes = []
+    for name, before, after in (("record", ref.record, token), ("mark", ref.mark, mark),
+                                ("ignore", "1" if ref.ignored else "", "1" if ignored else "")):
+        if before != after:
+            if after:
+                changes.append(f"set -p -t {ref.pane} @am_{name} {after}")
+            else:
+                changes.append(f"set -pu -t {ref.pane} @am_{name}")
+    if ref.inbox:
+        changes.append(f"set -pu -t {ref.pane} @am_inbox")
+    if ref.label and (not state or not ref.label.startswith(state.label_prefix)):
+        changes.append(f"set -pu -t {ref.pane} @am_label")
+    return changes
+
+
+def reconcile(server: Server, trigger: str, budget: float = BUDGET) -> ScanStats:
+    start = time.monotonic()
+    wall = time.time()
+    stats = ScanStats()
+    refs = inventory.read(server)
+    marks = {ref.pane: ref.mark for ref in refs}
+    meta = server.call("display", "-p", "#{@am_cursor}:#{@am_W}:#{@am_R}:#{@am_D}")
+    cursor, *totals = meta.split(":")
+    prior = {ref.pane: codec.decode(ref.record) for ref in refs}
+    if cursor:
+        remaining = set(cursor.split(","))
+        refs = [r for r in refs if r.inbox or r.pane in remaining]
+        stats.pending = any(state and state.needs_followup
+                            for pane, state in prior.items() if pane not in remaining)
+    else:
+        refs.sort(key=lambda r: not (prior[r.pane] and prior[r.pane].ready is not None))
+    refs.sort(key=lambda r: not r.inbox)
+    full_scan = trigger in ("manual", "periodic", "bootstrap")
+    needs_view = any(state and (state.unread or state.armed) for state in prior.values())
+    owners = process.snapshot(refs)
+    viewed = visible(server, refs) if needs_view or any(r.inbox for r in refs) else set()
+    changes = []
+    next_cursor = ""
+    for index, ref in enumerate(refs):
+        if index and time.monotonic() - start >= budget:
+            next_cursor = ",".join(r.pane for r in refs[index:])
+            stats.deferred = len(refs) - index
+            break
+        owner = process.identify(ref, owners)
+        state = sample(server, ref, owner, prior[ref.pane], ref.pane in viewed,
+                       full_scan or bool(cursor), stats, wall)
+        stats.pending |= bool(state and state.needs_followup)
+        commands = updates(ref, state, isinstance(owner, Absent))
+        if commands:
+            changes.append((ref, owner, state, commands))
+
+    if changes:
+        # Submissions share only this final compare-and-consume section.
+        with server.writer(inbox=True):
+            fresh = {r.pane: r for r in inventory.read(server)}
+            snapshot = process.snapshot([fresh[r.pane] for r, *_ in changes if r.pane in fresh])
+            batch = []
+            for ref, owner, state, commands in changes:
+                current = fresh.get(ref.pane)
+                if (not current or current.root != ref.root or current.inbox != ref.inbox
+                        or process.identify(current, snapshot) != owner):
+                    stats.stale += 1
+                    continue
+                batch.extend([*server.pane_write(ref, commands), ";"])
+            if batch:
+                try:
+                    server.call(*batch[:-1])
+                except TmuxError:
+                    stats.stale += 1
+        # if-shell can succeed without running its guarded writes.
+        published = inventory.read(server)
+        marks = {r.pane: r.mark for r in published}
+        stats.pending |= any(r.inbox for r in published)
+
+    summary = []
+    if cursor != next_cursor:
+        summary.append(f"set -s @am_cursor {next_cursor}" if next_cursor else "set -su @am_cursor")
+    for mark, old in zip("WRD", totals):
+        count = str(sum(m == mark for m in marks.values()))
+        if count != old:
+            summary.append(f"set -s @am_{mark} {count}")
+    if full_scan:
+        summary.append(f"set -s @am_last_scan {int(time.time())}")
+    server.publish(*summary)
+    return stats

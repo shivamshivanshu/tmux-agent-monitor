@@ -1,0 +1,117 @@
+"""Synthetic benchmark. Linux CPU includes tmux and its reaped children."""
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import statistics
+import sys
+import time
+from pathlib import Path
+
+from .support import IDLE, WAIT, WORK, ROOT, Scratch, eventually
+
+
+def cpu(pid: int) -> float:
+    if not sys.platform.startswith("linux"):
+        return float("nan")
+    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    return sum(map(int, fields[11:15])) / os.sysconf("SC_CLK_TCK")
+
+
+def distribution(values: list[float]) -> str:
+    if not values:
+        return "-"
+    p95 = sorted(values)[math.ceil(len(values) * 0.95) - 1]
+    return f"{statistics.median(values):.3f}/{p95:.3f} (n={len(values)})"
+
+
+def measure(case: str, seconds: int, popup: bool) -> None:
+    s = Scratch()
+    try:
+        s.start()
+        sessions = 12 if case == "many" else 3
+        panes = 24 // sessions
+        count = {"idle": 0, "many": 12}.get(case, 6)
+        for i in range(1, 24):
+            if i % panes:
+                s.run("new-window", "-dt", "$" + str(i // panes) + ":", "sleep 600")
+            else:
+                s.run("new-session", "-ds", f"project{i}", "sleep 600")
+        frames = []
+        for n in range(count):
+            pane = "%" + str((n % sessions) * panes + n // sessions)
+            if n < (12 if case == "many" else 2):
+                (s.home / (pane + ".stream")).touch()
+            frames.append(s.agent("codex", WORK, pane))
+        noise = s.home / "noise"
+        noise.write_text("unrelated build")
+        noise.with_suffix(".stream").touch()
+        s.run("respawn-pane", "-kt", "%23", "python3", str(ROOT / "tests/fixture.py"), str(noise))
+        client = None if case == "detached" else s.attach()
+        if client:
+            s.run("select-window", "-t", "@1")
+        pid = int(s.run("display", "-p", "#{pid}"))
+        baseline = cpu(pid)
+        time.sleep(seconds)
+        after = cpu(pid)
+        s.run("set", "-g", "@agent-monitor-diagnostics", "on")
+        s.cli("install")
+        eventually(lambda: s.run("show", "-sqv", "@am_last_scan"))
+        time.sleep(2)
+        samples: dict[str, list[float]] = {"W": [], "D": [], "popup": []}
+        failures = 0
+        before = cpu(pid)
+        start = time.monotonic()
+        index = 0
+        while time.monotonic() - start < seconds:
+            if popup and client and index % 3 == 0:
+                client.read(0.01)
+                opened = time.monotonic()
+                client.send(b"\x02G")
+                try:
+                    eventually(lambda: b"Agents" in client.read(0.02), timeout=1)
+                    samples["popup"].append(time.monotonic() - opened)
+                    client.send(b"q")
+                    time.sleep(0.15)
+                except AssertionError:
+                    failures += 1
+                    client.send(b"\x1b")
+            if not count:
+                time.sleep(6)
+                index += 1
+                continue
+            mark, text = (("W", WAIT), ("D", IDLE))[index % 2]
+            now = time.monotonic()
+            frames[0].write_text(text)
+            try:
+                eventually(lambda: s.run("display", "-pt", "%0", "#{@am_mark}") == mark, 5)
+                samples[mark].append(time.monotonic() - now)
+            except AssertionError:
+                failures += 1
+            index += 1
+            time.sleep(0.6)
+        end = cpu(pid)
+        elapsed = time.monotonic() - start
+        print(case, s.run("display", "-p", "#{version} #{@am_backend}"),
+              f"duration={elapsed:.2f}", "timeouts", failures, flush=True)
+        print(case, f"core-s unloaded {after-baseline:.2f} loaded {end-before:.2f}",
+              f"increment {100*((end-before)/elapsed-(after-baseline)/seconds):.2f}%", flush=True)
+        for name, sample in samples.items():
+            print(case, name, distribution(sample), flush=True)
+        print(case, s.run("display", "-p", "launches=#{@am_launches} scans=#{@am_scans} "
+                          "captures=#{@am_captures} stale=#{@am_stale} failures=#{@am_failures} "
+                          "elapsed_ms=#{@am_elapsed_ms} deferred=#{@am_deferred}"), flush=True)
+        s.cli("disable")
+    finally:
+        s.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--seconds", type=int, default=60)
+    parser.add_argument("--case", choices=("idle", "mixed", "detached", "many"))
+    parser.add_argument("--scan-only", action="store_true")
+    args = parser.parse_args()
+    for case in [args.case] if args.case else ["idle", "mixed", "detached", "many"]:
+        measure(case, args.seconds, not args.scan_only)

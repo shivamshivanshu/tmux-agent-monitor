@@ -1,0 +1,12 @@
+#!/usr/bin/env -S python3 -IS
+import sys
+
+if sys.version_info < (3, 9):
+    sys.exit("agent-monitor needs Python 3.9+ on PATH")
+
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from monitor.cli import main
+
+sys.exit(main())

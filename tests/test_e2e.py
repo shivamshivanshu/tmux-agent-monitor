@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import shutil
+import unittest
+from pathlib import Path
+
+from tests.support import ROOT, WAIT, WORK, Scratch, TmuxTest, eventually
+
+
+class ColdStartTest(unittest.TestCase):
+    @unittest.skipUnless((Path.home() / ".tmux/plugins/tpm/tpm").is_file(), "local TPM absent")
+    def test_offline_tpm(self) -> None:
+        s = Scratch()
+        self.addCleanup(s.close)
+        s.socket = str(s.home / "private")
+        s.cmd[-1] = s.socket
+        s.env["TMUX_TMPDIR"] = str(s.home)
+        config = s.home / ".config/tmux/tmux.conf"
+        plugins = config.parent / "plugins"
+        plugins.mkdir(parents=True)
+        (plugins / "tmux-agent-monitor").symlink_to(ROOT)
+        (plugins / "tpm").symlink_to(Path.home() / ".tmux/plugins/tpm")
+        config.write_text("set -g prefix C-a\nset -g @continuum-restore off\n"
+                          "set -g @plugin 'local/tmux-agent-monitor'\n"
+                          "run-shell '~/.config/tmux/plugins/tpm/tpm'\n")
+        s.start(config=str(config))
+        eventually(lambda: s.run("show", "-sqv", "@am_last_scan"))
+        s.agent("codex", WAIT)
+        eventually(lambda: s.run("display", "-p", "#{@am_mark}") == "W")
+        self.assertEqual(s.run("show", "-gv", "prefix"), "C-a")
+        self.assertFalse((s.home / ".codex").exists())
+        self.assertFalse((s.home / ".claude").exists())
+        s.cli("disable")
+
+
+class IntegrationTest(TmuxTest):
+    def test_plugin_path_and_session_redaction(self) -> None:
+        clone = self.s.home / "repo, name's"
+        for directory in ("monitor", "bin"):
+            shutil.copytree(ROOT / directory, clone / directory)
+        self.s.run("rename-session", "-t", "$0", "secret #($HOME)")
+        self.s.agent("codex", WORK)
+        self.s.run("run-shell", shlex.quote(str(clone / "bin/agent-monitor")) + " install")
+        eventually(lambda: self.s.run("display", "-p", "#{@am_mark}") == "R")
+        raw = self.s.cli("list", "--json")
+        self.assertNotIn("secret", raw)
+        self.assertNotIn("Working", raw)
+        self.assertEqual(json.loads(raw)["version"], 1)
+        self.s.cli("disable")
+
+    def test_copied_theme_and_legacy_hook(self) -> None:
+        config = self.s.home / "theme.conf"
+        config.write_text(
+            "set -g prefix C-a\nset -g focus-events on\nset -g status-right-length 40\n"
+            "set -g status-right '#[fg=#689d6a]#[bg=#689d6a,fg=#282828,bold]  %H:%M  '\n"
+            "setw -g window-status-format '#[fg=#a89984,bg=#3c3836,nobold] #I:#W#{?#{@claude_state}, #[default]  , }'\n"
+            "setw -g window-status-current-format '#[fg=#282828,bg=#458588,bold] #I:#W*#{?#{@claude_state}, #[default]  , }'\n"
+        )
+        self.s.run("source-file", str(config))
+        base = self.s.run("show", "-gwv", "window-status-current-format")
+        self.s.agent("codex", WAIT)
+        for _ in range(2):
+            self.s.run("source-file", str(config))
+            self.s.cli("install")
+            self.s.run("set", "-w", "@claude_state", "busy")
+            eventually(lambda: self.s.run("display", "-p", "#{@am_mark}") == "W")
+            fmt = self.s.run("display", "-p", "#{E:window-status-current-format}")
+            self.assertEqual(fmt.count("fb4934"), 1)
+        self.s.cli("disable")
+        self.assertEqual(self.s.run("show", "-gwv", "window-status-current-format"), base)
+        self.assertEqual(self.s.run("show", "-wv", "@claude_state"), "busy")

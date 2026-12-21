@@ -1,0 +1,212 @@
+from __future__ import annotations
+
+import base64
+import importlib.util
+import json
+import re
+import secrets
+import shlex
+import time
+from dataclasses import replace
+
+from . import codec, inventory, render, schedule
+from .tmux import Server, TmuxError
+
+KEYS = dict(attention="A", side="B", picker="G", next="J", previous="K", peek="V", back="Q", label="N")
+COUNTERS = "launches scans captures candidates stale failures deferred elapsed_ms".split()
+
+
+def setting(server: Server, name: str, default: str) -> str:
+    return server.call("show", "-gqv", "@agent-monitor-" + name) or default
+
+
+def manifest(server: Server) -> dict:
+    value = server.call("show", "-sqv", "@am_install")
+    if not value:
+        return {}
+    try:
+        return json.loads(base64.urlsafe_b64decode(value))
+    except (ValueError, TypeError):
+        raise TmuxError("invalid installation metadata") from None
+
+
+def bindings(server: Server) -> dict[str, str]:
+    keys = server.call("list-keys", "-T", "prefix")
+    return dict(re.findall(r"^bind-key\s+(?:-r\s+)?-T prefix\s+([A-Z])\s+(.+)$", keys, re.M))
+
+
+def key_command(server: Server, action: str) -> list[str]:
+    args = {"side": "picker side", "picker": "picker wide"}.get(action, action)
+    if action in ("attention", "next", "previous"):
+        args = "jump " + action
+    client = " --client #{q:client_name} --source #{client_pid}_#{client_created}:#{q:session_id}:#{window_id}:#{pane_id}"
+    job = schedule.callback(server, args + client)
+    if action in ("attention", "next", "previous", "back"):
+        return ["run-shell", "-b", job]
+    size = ["-x", "#{client_width}", "-y", "0", "-w", "34", "-h", "100%"] if action == "side" else ["-w", "80%", "-h", "80%"]
+    popup = ["display-popup", "-E", *size, schedule.CLI.replace("#", "##"),
+             "--server", str(server.pid), "--epoch", server.epoch, *args.split(),
+             "--client", "#{client_name}", "--source",
+             "#{client_pid}_#{client_created}:#{session_id}:#{window_id}:#{pane_id}"]
+    return ["run-shell", "-C", shlex.join(popup)]
+
+
+def get_format(server: Server, name: str) -> str:
+    return server.call("show", "-gv" if name == "status-right" else "-gwv", name)
+
+
+def put_format(server: Server, name: str, value: str) -> None:
+    scope = "-g" if name == "status-right" else "-gw"
+    server.publish(shlex.join(["set", scope, name, value]))
+
+
+def save(server: Server, data: dict) -> None:
+    token = base64.urlsafe_b64encode(json.dumps(data, separators=(",", ":")).encode()).decode()
+    server.publish("set -s @am_install " + token)
+
+
+def owned_hooks(server: Server, slots: dict[str, list[str]], epoch: str) -> list[tuple[str, str]]:
+    hooks = []
+    for scope, names in slots.items():
+        installed = server.call("show-hooks", scope).splitlines()
+        for name in names:
+            if any(line.startswith(name + " ") and epoch in line for line in installed):
+                hooks.append((scope, name))
+    return hooks
+
+
+def unhook(server: Server, data: dict) -> None:
+    for scope, name in owned_hooks(server, data.get("hooks", {}), data["epoch"]):
+        server.publish(shlex.join(["set-hook", scope + "u", name]))
+    sessions = server.call("list-sessions", "-F", "#{session_id} #{@am_watch}")
+    for line in sessions.splitlines():
+        sid, _, command = line.partition(" ")
+        if command and data.get("epoch") in command:
+            server.publish(f"set-hook -u -t '{sid}' -B @am_watch", f"set -u -t '{sid}' @am_watch")
+
+
+def clean(server: Server, reload: bool) -> None:
+    data = manifest(server)
+    had_epoch = bool(server.epoch)
+    server.publish("set -su @am_epoch")
+    server = replace(server, epoch="")
+    if not server.current():
+        raise TmuxError("server changed during cleanup")
+    if data:
+        unhook(server, data)
+        bound = bindings(server)
+        for key, fingerprint in data["keys"].items():
+            current = bound.get(key)
+            if current and (current == fingerprint or (not fingerprint and data["epoch"] in current)):
+                server.publish(shlex.join(["unbind", "-T", "prefix", key]))
+        for name, (before, after) in data["formats"].items():
+            value = get_format(server, name)
+            if value == after:
+                put_format(server, name, before)
+            elif name == "status-right" and value.startswith(render.summary()):
+                put_format(server, name, value.removeprefix(render.summary()))
+            elif name != "status-right" and value.endswith(render.strip()):
+                put_format(server, name, value.removesuffix(render.strip()))
+    # TPM installs before tmux creates the first pane on a cold start.
+    for ref in inventory.read(server) if had_epoch or not reload else ():
+        if not reload:
+            server.publish(*(f"set -pu -t {ref.pane} @am_{key}"
+                             for key in ("record", "mark", "ignore", "label", "inbox")))
+        else:
+            if ref.inbox:
+                server.publish(f"set -pu -t {ref.pane} @am_inbox")
+            state = codec.decode(ref.record)
+            if state and state.revision:
+                token = codec.encode(replace(state, revision=0, redraw=None))
+                server.publish(f"set -p -t {ref.pane} @am_record {token}")
+    owned = {"@am_" + k for k in [*COUNTERS, "backend", "follow", "periodic", "queued",
+                                   "cursor", "clock", "due", "last_scan", "W", "D", "R"]}
+    options = (line.partition(" ")[0] for line in server.call("show", "-s").splitlines())
+    names = [name for name in options if name in owned or re.fullmatch(r"@am_(origin|picker)_\d+_\d+", name)]
+    if names:
+        server.publish(*(f"set -su {name}" for name in names))
+    server.publish("set -su @am_install")
+
+
+def install(original: Server) -> None:
+    with original.writer():
+        clean(original, reload=True)
+        server = replace(original, epoch=secrets.token_hex(12))
+        monitor = ("-B" in server.call("list-commands", "set-hook")
+                   and server.call("display", "-p", "#{pane_output_generation}").isdigit())
+        backend = "monitor" if monitor else "poll"
+        before = {k: get_format(server, k) for k in (*render.FORMATS, "status-right")}
+        formats, warnings = render.decorate(before, setting(server, "style", "auto"),
+                                            setting(server, "summary", "on") != "off")
+        bound = bindings(server)
+        keys = {}
+        ui = importlib.util.find_spec("curses") and importlib.util.find_spec("_curses")
+        if not ui:
+            warnings.append("install Python curses for picker, peek and labels")
+        for action, default in KEYS.items():
+            key = setting(server, "key-" + action, default)
+            if key == "none" or (not ui and action in ("side", "picker", "peek", "label")):
+                continue
+            if not re.fullmatch("[A-LN-Z]", key) or key in keys or key in bound:
+                warnings.append("skipped key for " + action)
+            else:
+                keys[key] = action
+
+        hooks = {}
+        for scope in ("-g", "-gw"):
+            existing = server.call("show-hooks", scope)
+            hooks[scope] = []
+            for event in schedule.EVENTS:
+                if not re.search("^" + event + r"(?:\[|$)", existing, re.M):
+                    continue
+                index = 7941
+                while f"{event}[{index}]" in existing:
+                    index += 1
+                hooks[scope].append(f"{event}[{index}]")
+        data = dict(epoch=server.epoch, hooks=hooks, keys=dict.fromkeys(keys, ""),
+                    formats={k: [before[k], v] for k, v in formats.items()}, warnings=warnings)
+        inactive = replace(original, epoch="")
+        save(inactive, data)
+        inactive.publish(f"set -s @am_epoch {server.epoch}", f"set -s @am_backend {backend}",
+                         "set -s @am_clock '%s'")
+        if not server.current():
+            raise TmuxError("server changed during install")
+        for key, action in keys.items():
+            server.publish(shlex.join(["bind", "-T", "prefix", key, *key_command(server, action)]))
+        bound = bindings(server)
+        data["keys"] = {key: bound[key] for key in keys}
+        save(server, data)
+        for scope, names in hooks.items():
+            for name in names:
+                server.publish(shlex.join(["set-hook", scope, name, schedule.dispatch(server)]))
+        schedule.watch(server, backend)
+        for name, value in formats.items():
+            put_format(server, name, value)
+        server.publish(*(f"set -s @am_{k} 0" for k in COUNTERS))
+        schedule.arm(server, "periodic", schedule.interval(backend))
+        server.publish(shlex.join(["run-shell", "-b", schedule.callback(server, "scan bootstrap")]))
+
+
+def doctor(server: Server) -> str:
+    import subprocess
+    data = manifest(server)
+    version = subprocess.run(["tmux", "-V"], text=True, check=True, capture_output=True,
+                             timeout=0.3).stdout.strip()
+    backend, stamp = server.call("display", "-p", "#{@am_backend}:#{@am_last_scan}").split(":")
+    age = int(time.time()) - int(stamp) if stamp.isdigit() else None
+    installed = bindings(server)
+    keys = sum(installed.get(key) == value for key, value in data.get("keys", {}).items())
+    hooks = len(owned_hooks(server, data.get("hooks", {}), server.epoch))
+    lines = [f"client {version}, server {server.version}, backend {backend or 'disabled'}",
+             f"{keys} keys, {hooks} hooks",
+             f"last scan {age}s ago" if age is not None else "no successful scan"]
+    if backend == "monitor":
+        sessions = server.call("list-sessions", "-F", "#{@am_watch}").split("\n")
+        count = sum(server.epoch in line for line in sessions)
+        lines.append(f"{count}/{len(sessions)} session monitors")
+    elif backend == "poll":
+        lines.append("monitor hooks or generation unavailable, polling every 2s")
+    ticket = server.call("show", "-sqv", "@am_periodic")
+    if server.epoch and (schedule.expired(ticket) or age is None or age > schedule.stale_after(backend)):
+        lines.append("check timer or run scan to repair")
+    return "\n".join(lines + data.get("warnings", []))

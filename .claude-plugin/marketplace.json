@@ -1,0 +1,8 @@
+{
+  "name": "tmux-agent-monitor",
+  "owner": {"name": "tmux-agent-monitor"},
+  "metadata": {"description": "Claude Code hooks for tmux-agent-monitor."},
+  "plugins": [
+    {"name": "monitor-hooks", "source": "./plugins/claude"}
+  ]
+}

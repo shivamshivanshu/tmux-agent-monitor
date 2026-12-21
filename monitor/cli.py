@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from dataclasses import asdict
+
+from .tmux import Server, TmuxError
+
+
+def arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="agent-monitor")
+    parser.add_argument("-S", dest="socket")
+    parser.add_argument("--server", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--epoch", help=argparse.SUPPRESS)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("install", "disable", "doctor"):
+        commands.add_parser(name)
+    scan = commands.add_parser("scan")
+    scan.add_argument("trigger", nargs="?", default="manual", help=argparse.SUPPRESS,
+                      choices=["manual", "bootstrap", "periodic", "follow", "event"])
+    scan.add_argument("ticket", nargs="?", default="", help=argparse.SUPPRESS)
+    for name in ("list", "explain"):
+        sub = commands.add_parser(name)
+        if name == "explain":
+            sub.add_argument("pane")
+        sub.add_argument("--json", action="store_true")
+    for name in ("jump", "picker", "peek", "back", "label"):
+        sub = commands.add_parser(name)
+        if name == "jump":
+            sub.add_argument("action", choices=["attention", "next", "previous"])
+        if name == "picker":
+            sub.add_argument("mode", choices=["side", "wide"])
+        sub.add_argument("--client")
+        sub.add_argument("--source", help=argparse.SUPPRESS)
+    return parser.parse_args()
+
+
+def report(server: Server, args: argparse.Namespace) -> None:
+    from . import inventory
+    if args.command == "explain":
+        from . import codec, process, scan
+        ref = next((r for r in inventory.read(server) if r.pane == args.pane), None)
+        if not ref:
+            raise TmuxError("pane missing")
+        owner = process.identify(ref, process.snapshot([ref]))
+        fresh = scan.observe(server, ref, owner, title_hint=True)
+        prior = codec.decode(ref.record)
+        result = dict(pane=ref.pane, evidence=getattr(owner, "provenance", None),
+                      reason=getattr(owner, "reason", None), observation=asdict(fresh),
+                      held=bool(prior and prior.uncertain is not None),
+                      pending=bool(prior and prior.ready is not None),
+                      previous=prior.phase if prior else None, since=prior.since if prior else None,
+                      rule=prior.rule if prior else None, source=prior.source if prior else None,
+                      age=max(0, int(time.time() - prior.since)) if prior else None)
+        print(json.dumps(result) if args.json else "\n".join(f"{k} {v}" for k, v in result.items()))
+        return
+
+    from .navigate import priority
+    agents = []
+    for row in sorted(inventory.rows(server), key=priority):
+        ref, state = row.ref, row.state
+        if not args.json:
+            phase = "done" if state.mark == "D" else state.phase.value
+            print(ref.aliases[0].target(ref.pane), state.kind.value, phase)
+            continue
+        agents.append(dict(pane=ref.pane, pane_index=ref.index, aliases=[asdict(a) for a in ref.aliases],
+                           kind=state.kind, phase=state.phase, unread=state.unread, since=state.since,
+                           source=state.source, rule=state.rule))
+    if args.json:
+        print(json.dumps(dict(version=1, agents=agents)))
+
+
+def main() -> int:
+    args = arguments()
+    try:
+        server = Server.connect(args.socket)
+        if args.server is not None and (server.pid != args.server or server.epoch != args.epoch):
+            return 0
+        if args.command in ("install", "disable", "doctor"):
+            from . import install
+            if args.command == "install":
+                install.install(server)
+            elif args.command == "disable":
+                with server.writer():
+                    install.clean(server, False)
+            else:
+                print(install.doctor(server))
+        elif not server.epoch:
+            raise TmuxError("run agent-monitor install first")
+        elif args.command == "scan":
+            from .schedule import fire
+            fire(server, args.trigger, args.ticket)
+        elif args.command in ("list", "explain"):
+            report(server, args)
+        else:
+            from .navigate import interactive
+            interactive(server, args)
+        return 0
+    except (TmuxError, OSError, ImportError) as error:
+        if args.server is None:
+            print(f"agent-monitor: {error}", file=sys.stderr)
+        return 1

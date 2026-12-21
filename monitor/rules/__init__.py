@@ -1,0 +1,44 @@
+"""Screen rules v1. Only the current control region can produce a match."""
+from __future__ import annotations
+
+import re
+
+from ..model import MAX_FRAME, Evidence, Identity, Kind, Phase, Screen
+from . import claude, codex
+
+_VIEWER = re.compile(
+    r"(?:ctrl\+o to (?:collapse|return)|esc (?:to )?(?:exit|close|return)|"
+    r"to (?:exit|close) (?:transcript|help)|esc to go back|q to quit)"
+)
+_OPTION = re.compile(r"(?:[❯›] )?\d{1,2}\. .+")
+
+
+def classify(identity: Identity, screen: Screen) -> Evidence:
+    if len(screen.text) > MAX_FRAME or len(screen.text.encode(errors="replace")) > MAX_FRAME:
+        return Evidence(Phase.UNKNOWN, "overflow")
+    rules = claude if identity.kind == Kind.CLAUDE else codex
+    rows = screen.text.rstrip().split("\n")[-32:]
+    lines = [row.strip(" │┃\r\t").casefold() for row in rows if row.strip(" │┃\r\t")]
+    if not lines or any("\x1b" in line or "\ufffd" in line for line in lines):
+        return Evidence(Phase.UNKNOWN, "incomplete")
+    if _VIEWER.search(lines[-1]):
+        return Evidence(Phase.UNKNOWN, "viewer")
+
+    active = rules.footer(lines)
+    if active.phase == Phase.WORKING:
+        return active
+
+    # A prompt below a numbered choice makes that choice part of history.
+    for index in reversed(range(len(lines))):
+        line = lines[index]
+        if line == rules.PROMPT or line.startswith(rules.PROMPT + " "):
+            if _OPTION.fullmatch(line):
+                while index and _OPTION.fullmatch(lines[index - 1]):
+                    index -= 1
+                heading = " ".join(lines[:index])
+                controls = lines[-1]
+                if rules.dialog(heading, controls):
+                    return Evidence(Phase.WAITING, "choice")
+                return Evidence(Phase.UNKNOWN, "partial-choice")
+            return rules.composer(lines[:index], lines[index:])
+    return active
