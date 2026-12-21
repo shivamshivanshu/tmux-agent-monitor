@@ -7,7 +7,7 @@ import sys
 import time
 from dataclasses import replace
 
-from . import codec, inventory, render, resume, resurrect, schedule, sidebar
+from . import codec, inventory, resume, resurrect, schedule, sidebar
 from .installation import PREFIX_KEY, manifest, setting
 from .tmux import Server, TmuxError
 
@@ -70,12 +70,31 @@ def key_command(server: Server, action: str, session_side: bool, position: sideb
     return ["run-shell", "-C", shlex.join(popup)]
 
 
-def get_format(server: Server, name: str) -> str:
-    return server.call("show", "-gv" if name == "status-right" else "-gwv", name)
+LEGACY_STRIP = (
+    "#{?#{m:*W*,#{P:#{@am_mark}}},#[bg=#fb4934]  #[default],"
+    "#{?#{m:*D*,#{P:#{@am_mark}}},#[bg=#689d6a]  #[default],"
+    "#{?#{m:*R*,#{P:#{@am_mark}}},#[bg=#d79921]  #[default],}}}"
+)
+LEGACY_SUMMARY = (
+    "#{?#{&&:#{@am_W},#{e|>=:#{client_width},48}},#[fg=#fb4934]W#{@am_W} #[default],}"
+    "#{?#{&&:#{@am_D},#{e|>=:#{client_width},62}},#[fg=#689d6a]D#{@am_D} #[default],}"
+    "#{?#{&&:#{@am_R},#{e|>=:#{client_width},76}},#[fg=#d79921]R#{@am_R} #[default],}"
+)
 
 
-def put_format(server: Server, name: str, value: str) -> None:
+def restore_format(server: Server, name: str, before: str, after: str) -> None:
     scope = "-g" if name == "status-right" else "-gw"
+    current = server.call("show", scope + "v", name)
+    if current == after:
+        value = before
+    elif name == "status-right":
+        if not all(s.startswith(LEGACY_SUMMARY) and s.count(LEGACY_SUMMARY) == 1 for s in (after, current)):
+            return
+        value = current.removeprefix(LEGACY_SUMMARY)
+    else:
+        if not all(s.endswith(LEGACY_STRIP) and s.count(LEGACY_STRIP) == 1 for s in (after, current)):
+            return
+        value = current.removesuffix(LEGACY_STRIP)
     server.publish(shlex.join(["set", scope, name, value]))
 
 
@@ -131,13 +150,7 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
             if current and (current == fingerprint or (not fingerprint and data["epoch"] in current)):
                 server.publish(shlex.join(["unbind", "-T", "prefix", key]))
         for name, (before, after) in data["formats"].items():
-            value = get_format(server, name)
-            if value == after:
-                put_format(server, name, before)
-            elif name == "status-right" and value.startswith(render.summary()):
-                put_format(server, name, value.removeprefix(render.summary()))
-            elif name != "status-right" and value.endswith(render.strip()):
-                put_format(server, name, value.removesuffix(render.strip()))
+            restore_format(server, name, before, after)
     # TPM can load before the first pane, and persistent servers can lose the last one.
     for ref in inventory.read(server) if sessions and (had_epoch or not reload) else ():
         if not reload:
@@ -166,15 +179,13 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
 
 def install(original: Server) -> None:
     with original.writer():
-        session_side = setting(original, "side-mode", "popup") == "session"
+        warnings = []
+        session_side = setting(original, "side-mode", "session") == "session"
         clean(original, reload=True, session_side=session_side)
         server = replace(original, epoch=secrets.token_hex(12))
         monitor = ("-B" in server.call("list-commands", "set-hook")
                    and server.call("display", "-p", "#{pane_output_generation}").isdigit())
         backend = "monitor" if monitor else "poll"
-        before = {k: get_format(server, k) for k in (*render.FORMATS, "status-right")}
-        formats, warnings = render.decorate(before, setting(server, "style", "auto"),
-                                            setting(server, "summary", "on") != "off")
         side = side_settings(server, warnings, session_side)
         bound = bindings(server)
         keys = {}
@@ -203,7 +214,7 @@ def install(original: Server) -> None:
                 hooks[scope].append(f"{event}[{index}]")
         data = dict(epoch=server.epoch, hooks=hooks, session_side=session_side, keys=dict.fromkeys(keys, ""),
                     watch=schedule.dispatch(server, True),
-                    formats={k: [before[k], v] for k, v in formats.items()}, warnings=warnings)
+                    formats={}, warnings=warnings)
         if setting(original, "resurrect", "off") == "on":
             data["resurrect"] = resurrect.registration(original)
         inactive = replace(original, epoch="")
@@ -227,8 +238,6 @@ def install(original: Server) -> None:
             for name in names:
                 server.publish(shlex.join(["set-hook", scope, name, schedule.dispatch(server)]))
         schedule.watch(server, backend)
-        for name, value in formats.items():
-            put_format(server, name, value)
         server.publish(*(f"set -s @am_{k} 0" for k in COUNTERS))
         schedule.arm(server, "periodic", schedule.interval(backend))
         server.publish(schedule.launch(server))

@@ -1,7 +1,7 @@
 import json
 import sys
 
-from monitor.inventory import clients, read, scan_inputs
+from monitor.inventory import clients, read, rows, scan_inputs
 from monitor.schedule import cleanup_clients
 from monitor.tmux import Server, TmuxError, bounded_read
 from tests.support import IDLE, TmuxTest
@@ -9,13 +9,13 @@ from tests.support import IDLE, TmuxTest
 
 class InventoryTest(TmuxTest):
     def test_scan_snapshot_and_inbox_recheck(self) -> None:
-        self.s.run("set", "-s", "@am_cursor", "%1,%0", ";", "set", "-s", "@am_R", "1",
+        self.s.run("set", "-s", "@am_cursor", "%1,%0",
                    ";", "set", "-pt", "%0", "@am_record", "x\nscan injected")
         server = Server.connect(self.s.socket)
-        self.assertEqual(scan_inputs(server), (read(server), "%1,%0::1::0", []))
+        self.assertEqual(scan_inputs(server), (read(server), "%1,%0:0", []))
         self.s.attach()
         self.s.attach()
-        self.assertEqual(scan_inputs(server), (read(server), "%1,%0::1::0", clients(server)))
+        self.assertEqual(scan_inputs(server), (read(server), "%1,%0:0", clients(server)))
         self.s.run("set", "-pt", "%0", "@am_inbox", "new")
         current, = read(server)
         fresh, = read(server, verify=True)
@@ -31,6 +31,8 @@ class InventoryTest(TmuxTest):
         refs = read(server)
         self.assertEqual(len(refs), 2)
         self.assertEqual([a.index for a in refs[0].aliases], [0, 8])
+        self.s.cli("scan")
+        self.assertEqual([row.ref.pane for row in rows(server)], ["%0"])
         explanation = self.s.cli("explain", "%0", "--json")
         self.assertNotIn("literal", explanation)
         self.assertEqual(json.loads(explanation)["observation"]["phase"], "idle")

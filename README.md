@@ -1,21 +1,12 @@
 # tmux-agent-monitor
 
-Find Claude Code and Codex panes across sessions on one tmux server. Press **prefix + B**
-to see the agent list, or **prefix + A** to jump to the
-next one that needs attention.
+Find Claude Code and Codex panes across sessions on one tmux server.
+The panel opens automatically and shows each agent on its own row. Press
+**prefix + B** to toggle it or **prefix + A** to jump to the next agent
+that needs attention. The monitor leaves the tmux status line unchanged.
 
-The monitor uses the same per-pane state for the picker and the colored
-block beside each window name. If several agents share a window, the first
-matching row below determines its color.
-
-| Block | Picker | Meaning |
-| --- | --- | --- |
-| Red | WAIT | An agent needs input |
-| Teal | DONE | A turn ended while you were away |
-| Amber | RUN | An agent is working |
-| None | IDLE, UNKNOWN, SUSPENDED | No active mark |
-
-DONE tells you a turn ended. Check the agent's output for success or failure.
+WAIT means an agent needs input. RUN means it is working. DONE means a
+turn ended while you were away. Check the output for success or failure.
 
 ## Quickstart
 
@@ -26,20 +17,19 @@ in your tmux configuration.
 # -----BEGIN----- tmux-agent-monitor
 set -g @plugin 'shivamshivanshu/tmux-agent-monitor'
 # set -g @agent-monitor-python '/absolute/path/to/python3.14'
-set -g @agent-monitor-side-mode 'session'
 set -g @agent-monitor-side-position 'right'
 # Optional, requires the agent hooks
 # set -g @agent-monitor-resume 'manual'
 # -----END----- tmux-agent-monitor
 ```
 
-Reload your configuration, press **prefix + I** to install, then **prefix + B**
-to toggle the sidebar. Requires tmux 3.7+ and Python 3.14+ with curses.
+Reload your configuration and press **prefix + I** to install. Use
+**prefix + B** to hide or reopen the sidebar. Requires tmux 3.7+ and Python 3.14+ with curses.
 If `python3` is older, set [`@agent-monitor-python`](INSTALL.md#choosing-python)
 to the absolute interpreter path before reloading.
 
 [Copy the full Quickstart configuration](INSTALL.md#quickstart) for panel
-sizing, startup, key bindings, colors and tmux-resurrect. The monitor works
+sizing, startup, key bindings and tmux-resurrect. The monitor works
 without agent hooks. Only the [optional hooks](#optional-agent-hooks) send
 desktop notifications.
 
@@ -82,16 +72,9 @@ jump records an origin for that client until Q, disconnect, reload or disable.
 
 ### Follow the session with a sidebar
 
-Set this before loading the monitor to make **prefix + B** toggle a tiled pane.
-The default setting is `popup`.
-
-```tmux
-set -g @agent-monitor-side-mode session
-```
-
-With the default settings, each session starts with its sidebar off.
-Opening it adds a 34-column pane on the right and leaves focus on your work. The pane follows the session's active
-window. Use normal pane navigation to enter it. When multiple interactive
+By default, a 34-column panel opens on the right and leaves focus on your
+work. It follows the session's active window. Use normal pane navigation
+to enter it. When multiple interactive
 clients select the sidebar, it ignores typing until only one selects it.
 Enter jumps to an agent without turning off the sidebar. A jump from the
 sidebar uses the last live work pane in that window for Q when available,
@@ -100,7 +83,8 @@ each session's own sidebar setting in effect.
 
 Toggle it off from any pane with **prefix + B**, or press q or Escape at the
 top of the list. Killing the pane also turns it off. Reloading in session mode
-keeps the toggle. Switching back to `popup` or disabling the monitor clears it.
+keeps the toggle. Switching to `@agent-monitor-side-mode popup` or disabling
+the monitor clears it.
 
 The sidebar hides while detached, zoomed, too narrow, linked
 to another session, or using synchronized panes. It returns on a safe window
@@ -114,35 +98,26 @@ work. Removing it leaves one pane, which tmux cannot keep zoomed. Switching
 windows, reloading, disabling the plugin or making the window ineligible can
 therefore clear zoom in this case.
 
-## Status and configuration
-
-The status line shows server-wide counts for waiting (W), unseen completions
-(D) and running (R) when space permits.
+## Configuration
 
 Set these global options before TPM starts and reload. With default sizing,
 the window needs 115 columns for the sidebar, border and work panes.
 
 | Option | Default | Values |
 | --- | --- | --- |
-| `@agent-monitor-side-mode` | `popup` | `popup` or `session` |
+| `@agent-monitor-side-mode` | `session` | `popup` or `session` |
 | `@agent-monitor-side-position` | `right` | `left` or `right` for either side view |
 | `@agent-monitor-side-width` | `34` | 20–120 columns, session mode |
 | `@agent-monitor-min-work-width` | `80` | 20–500 work columns, session mode |
-| `@agent-monitor-side-start` | `off` | `on` opens the sidebar in sessions without a prior choice |
+| `@agent-monitor-side-start` | `on` | `off` keeps the panel closed in new sessions |
 | `@agent-monitor-resurrect` | `off` | `on` hides the sidebar for supported saves |
 | `@agent-monitor-resume` | `off` | `manual` or `auto` enables [exact chat resume](#resume-a-chat) |
-| `@agent-monitor-style` | `auto` | `auto`, `strip` or `off` |
-| `@agent-monitor-summary` | `on` | `off` hides server counts |
 | `@agent-monitor-diagnostics` | `off` | `on` enables scan counters |
 
 Set `@agent-monitor-key-<suffix>` to change a key, for example
 `set -g @agent-monitor-key-side X`. Key suffixes are in the table. Choose A–Z except M, or `none`. Occupied keys
-are skipped. Check `doctor` for conflicts. Style `auto` replaces the exact
-legacy Gruvbox suffix, skips unfamiliar legacy references and otherwise
-appends a strip. Style `strip` forces the strip. Style `off` disables both
-decorations. Per-window overrides win. Custom formats can use
-`#{?#{m:*W*,#{P:#{@am_mark}}},#[bg=#fb4934]  #[default],}` for a waiting strip.
-The picker, strip and counts use the same per-pane state.
+are skipped. Check `doctor` for conflicts. If your existing config sets
+`@agent-monitor-side-start off`, change it to `on` for automatic startup.
 
 ## Resume a chat
 

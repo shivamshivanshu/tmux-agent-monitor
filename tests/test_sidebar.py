@@ -21,7 +21,7 @@ class LostReply(Server):
 class SidebarTest(TmuxTest):
     def setUp(self) -> None:
         super().setUp()
-        self.s.run("set", "-g", "@agent-monitor-side-mode", "session")
+        self.s.run("set", "-g", "@agent-monitor-side-start", "off")
         self.s.cli("install")
         self.c = self.s.attach()
         self.server = Server.connect(self.s.socket)
@@ -62,6 +62,26 @@ class SidebarTest(TmuxTest):
                 sidebar.sync(self.server)
             self.assertEqual([args for args in calls if args[0] == "show"], [("show", "-s")])
             self.assertFalse(self.s.run("show", "-sqv", "@am_save_views"))
+
+    def test_detached_sessions_skip_window_queries_but_resume_and_expire(self) -> None:
+        self.s.run("detach", "-t", self.c.name, ";", "new", "-ds", "other", "sleep 600",
+                   ";", "new", "-ds", "third", "sleep 600")
+        self.start()
+        self.server = Server.connect(self.s.socket)
+        with self.server.writer():
+            self.assertEqual(sidebar.entries(self.server), [("$0", "on"), ("$1", "on"), ("$2", "on")])
+            with patch.object(Server, "call", autospec=True, side_effect=Server.call) as calls:
+                sidebar.sync(self.server)
+            self.assertNotIn("display", [call.args[1] for call in calls.call_args_list])
+            self.s.run("kill-session", "-t", "third")
+            sidebar.sync(self.server)
+            self.assertEqual(sidebar.entries(self.server), [("$0", "on"), ("$1", "on")])
+        client = self.s.attach("other")
+        self.opened("@1")
+        self.s.run("detach", "-t", client.name)
+        self.hidden()
+        self.s.attach("other")
+        self.opened("@1")
 
     def test_follow_rapid_switch_preserves_process_focus_and_unequal_layout(self) -> None:
         self.s.run("split-window", "-h", "-l", "25", "sleep 600",
@@ -150,6 +170,11 @@ class SidebarTest(TmuxTest):
         self.s.run("bind", "B", "display", "mine")
         self.s.cli("install")
         self.assertIn("skipped key for side", self.s.cli("doctor"))
+
+    def test_retired_style_cannot_disable_panel(self) -> None:
+        self.s.run("set", "-g", "@agent-monitor-style", "off")
+        self.start()
+        self.opened()
 
     def test_narrow_link_detach_and_mode_change(self) -> None:
         self.toggle()
@@ -377,7 +402,7 @@ class SidebarTest(TmuxTest):
         warnings = self.s.cli("doctor")
         for name in ("side-width", "min-work-width", "side-start"):
             self.assertIn("invalid @agent-monitor-" + name, warnings)
-        self.assertFalse(self.sides())
+        self.opened()
         self.s.run("set", "-g", "@agent-monitor-min-work-width", "20",
                    ";", "resize-window", "-x", "55")
         self.start()

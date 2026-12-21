@@ -15,7 +15,7 @@ class LifecycleTest(TmuxTest):
             self.s.cli("install")
         self.assertIn("skipped key for picker", self.s.cli("doctor"))
         self.assertIn("mine", self.s.run("list-keys", "-T", "prefix"))
-        self.assertEqual(self.s.run("show", "-gv", "status-right").count("@am_W"), 2)
+        self.assertEqual(self.s.run("show", "-gv", "status-right"), before)
         self.s.run("bind", "B", "display", "changed")
         self.s.run("set", "-gw", "window-status-format", "manual")
         self.s.cli("disable")

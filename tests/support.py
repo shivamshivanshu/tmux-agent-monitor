@@ -123,6 +123,9 @@ class Scratch:
         status = "#{?@am_last_scan,scanned,}:#{?@am_due,armed,}:#{@am_follow}:#{@am_queued}"
         eventually(lambda: self.run("display", "-p", status) == "scanned:armed::")
 
+    def panel(self) -> str:
+        return self.run("list-panes", "-f", "#{m:* panel *,#{pane_start_command}}", "-F", "#{pane_id}")
+
     def capture_until(self, pane: str, *markers: str) -> str:
         def matching() -> str:
             screen = self.run("capture-pane", "-pt", pane)

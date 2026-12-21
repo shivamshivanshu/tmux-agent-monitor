@@ -59,7 +59,7 @@ with Server.connect(sys.argv[1]).writer():
         self.s.cli("install")
         self.s.attach()
         server = Server.connect(self.s.socket)
-        eventually(lambda: self.s.run("display", "-p", "#{@am_R}") == "1")
+        eventually(lambda: self.s.run("display", "-pt", "%0", "#{@am_mark}") == "R")
         picker = Picker(server, inventory.clients(server)[0], "wide")
         picker.refresh()
         picker.key("\t")

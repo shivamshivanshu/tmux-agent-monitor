@@ -30,7 +30,7 @@ class Position(StrEnum):
 class Settings:
     width: int = 34
     min_work: int = 80
-    start: str = "off"
+    start: str = "on"
     position: Position = Position.RIGHT
 
 
@@ -291,9 +291,14 @@ def sync(server: Server, *, hidden_only: bool = False) -> set[str] | None:
         width, minimum, start, position = config[1].split(":")
         settings = Settings(int(width), int(minimum), start, Position(position))
         active = dict(parse_entries(options))
+        live = set()
         if settings.start == "on":
-            unseen = server.call("list-sessions", "-f", "#{!:#{@am_side_seen}}", "-F", "#{session_id}")
-            for session in unseen.splitlines():
+            sessions = server.call("list-sessions", "-F", "#{session_id}:#{?#{@am_side_seen},1,0}")
+            for line in sessions.splitlines():
+                session, seen = line.split(":")
+                live.add(session)
+                if seen == "1":
+                    continue
                 if session not in active:
                     server.publish(f"set -s {option(session)} on")
                     active[session] = "on"
@@ -305,6 +310,8 @@ def sync(server: Server, *, hidden_only: bool = False) -> set[str] | None:
         return
     for session, value in active.items():
         if hidden_only and value != "on":
+            continue
+        if value == "on" and session in live and session not in viewers:
             continue
         try:
             reconcile(server, session, value, viewers, settings)

@@ -21,7 +21,7 @@ class SaveTest(unittest.TestCase):
         self.addCleanup(s.close)
         s.start()
         s.env["TMUX"] = f"{s.socket},{s.run('display', '-p', '#{pid}')},0"
-        s.run("set", "-g", "@agent-monitor-side-mode", "session",
+        s.run("set", "-g", "@agent-monitor-side-start", "off",
               ";", "set", "-g", "@agent-monitor-resurrect", "on",
               ";", "set", "-g", "@resurrect-dir", str(s.home / "saved"),
               ";", "set", "-g", "@resurrect-capture-pane-contents", "on",

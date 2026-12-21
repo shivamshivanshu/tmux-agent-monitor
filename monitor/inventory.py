@@ -112,8 +112,7 @@ def parse_clients(output: str) -> list[Client]:
 
 def scan_inputs(server: Server) -> tuple[list[PaneRef], str, list[Client]]:
     output = server.call("list-panes", "-a", "-F", FORMAT, ";", "display", "-p", "clients", ";",
-                         *CLIENTS, ";", "display", "-p", "scan #{@am_cursor}:#{@am_W}:#{@am_R}:#{@am_D}:"
-                         "#{==:#{@am_scan_clean},1}")
+                         *CLIENTS, ";", "display", "-p", "scan #{@am_cursor}:#{==:#{@am_scan_clean},1}")
     panes, rest = output.split("\nclients", 1)
     viewers, meta = rest.split("\nscan ", 1)
     return parse_panes(panes), meta, parse_clients(viewers)

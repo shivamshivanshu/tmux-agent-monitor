@@ -1,28 +1,73 @@
-from monitor.render import FORMATS, LEGACY
+from monitor import install
+from monitor.install import LEGACY_STRIP, LEGACY_SUMMARY
+from monitor.tmux import Server
 from tests.support import CLAUDE, WORK, TmuxTest, eventually
+
+WINDOW = "window-status-format"
+CURRENT = "window-status-current-format"
+RIGHT = "status-right"
+CLAUDE_SUFFIX = "#{?#{@claude_state}, #[default]  , }"
 
 
 class StatusTest(TmuxTest):
-    def test_rollup_and_restore(self) -> None:
+    def theme(self) -> dict[str, str]:
+        return {name: self.s.run("show", "-gv" if name == RIGHT else "-gwv", name)
+                for name in (WINDOW, CURRENT, RIGHT)}
+
+    def test_panel_shows_both_agents_and_leaves_theme_intact(self) -> None:
         self.s.run("split-window", "-d", "sleep 600")
         self.s.agent("claude", CLAUDE, "%1")
         self.s.agent("codex", WORK)
-        self.s.run("new-session", "-ds", "other", "sleep 600")
-        self.s.run("link-window", "-s", "@0", "-t", "other:8")
-        right = "#(true) %H:%M"
-        self.s.run("set", "-g", "status-right", right)
-        for name in FORMATS:
-            self.s.run("set", "-gw", name, "#I:#W" + LEGACY)
-        self.s.run("set", "-wt", "@0", "@claude_state", "busy")
-        self.s.cli("install")
+        self.s.run("set", "-gw", CURRENT, "#[bg=#458588] #I:#W* ",
+                   ";", "set", "-gw", WINDOW, "#I:#W" + CLAUDE_SUFFIX,
+                   ";", "set", "-g", RIGHT, "#(true) %H:%M",
+                   ";", "set", "-g", "@agent-monitor-style", "all",
+                   ";", "set", "-g", "@agent-monitor-summary", "on")
+        original = self.theme()
         self.s.attach()
-        eventually(lambda: self.s.run("display", "-p", "#{@am_W} #{@am_R}") == "1 1")
-        for name in FORMATS:
-            self.assertIn("#fb4934", self.s.run("display", "-pt", "%0", "#{E:" + name + "}"))
-        self.assertIn("W1", self.s.run("display", "-p", "#{E:status-right}"))
-        self.assertTrue(self.s.run("show", "-gv", "status-right").endswith(right))
+        for _ in range(2):
+            self.s.cli("install")
+            side = eventually(self.s.panel)
+            rows = self.s.capture_until(side, "WAIT", "RUN").splitlines()
+            self.assertEqual(len([row for row in rows if "WAIT" in row or "RUN" in row]), 2)
+            self.assertEqual(self.theme(), original)
+            self.assertEqual(install.manifest(Server.connect(self.s.socket))["formats"], {})
+            for mark in "WDR":
+                self.assertFalse(self.s.run("show", "-sqv", "@am_" + mark))
         self.s.cli("disable")
-        self.assertEqual(self.s.run("show", "-gv", "status-right"), right)
-        for name in FORMATS:
-            self.assertEqual(self.s.run("show", "-gwv", name), "#I:#W" + LEGACY)
-        self.assertEqual(self.s.run("show", "-wvt", "@0", "@claude_state"), "busy")
+        self.assertEqual(self.theme(), original)
+
+    def legacy(self, current: dict[str, str], recorded: dict[str, str] | None = None) -> None:
+        self.s.cli("install")
+        server = Server.connect(self.s.socket)
+        data = install.manifest(server)
+        before = {WINDOW: "#I" + CLAUDE_SUFFIX, CURRENT: "#W" + CLAUDE_SUFFIX, RIGHT: "%H:%M"}
+        after = recorded or {WINDOW: "#I " + LEGACY_STRIP, CURRENT: "#W " + LEGACY_STRIP,
+                             RIGHT: LEGACY_SUMMARY + "%H:%M"}
+        data["formats"] = {name: [before[name], after[name]] for name in after}
+        install.save(server, data)
+        for name, value in current.items():
+            self.s.run("set", "-g" if name == RIGHT else "-gw", name, value)
+
+    def test_upgrade_restores_exact_and_preserves_edited_formats(self) -> None:
+        self.legacy({WINDOW: "#I " + LEGACY_STRIP, CURRENT: "#[bg=#458588] #W*  " + LEGACY_STRIP,
+                     RIGHT: LEGACY_SUMMARY + "  %H "})
+        for mark in "WDR":
+            self.s.run("set", "-s", "@am_" + mark, "1")
+        self.s.cli("install")
+        self.assertEqual(self.theme(), {WINDOW: "#I" + CLAUDE_SUFFIX, CURRENT: "#[bg=#458588] #W*  ",
+                                        RIGHT: "  %H "})
+        for mark in "WDR":
+            self.assertFalse(self.s.run("show", "-sqv", "@am_" + mark))
+
+    def test_disable_preserves_ambiguous_moved_or_replaced_formats(self) -> None:
+        current = {WINDOW: "mine" + LEGACY_STRIP * 2, CURRENT: LEGACY_STRIP + " moved", RIGHT: "clock"}
+        self.legacy(current)
+        self.s.cli("disable")
+        self.assertEqual(self.theme(), current)
+
+    def test_disable_requires_matching_recorded_decoration(self) -> None:
+        current = {WINDOW: "mine" + LEGACY_STRIP, CURRENT: "edited" + LEGACY_STRIP, RIGHT: LEGACY_SUMMARY + "clock"}
+        self.legacy(current, {WINDOW: "mine", CURRENT: LEGACY_STRIP * 2, RIGHT: "old"})
+        self.s.cli("disable")
+        self.assertEqual(self.theme(), current)

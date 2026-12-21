@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from monitor import codec, inventory, reduce, render, report, scan
+from monitor import codec, inventory, reduce, report, scan
 from monitor.model import Event, Evidence, Hint, Identity, Kind, PaneRef, PaneState, Phase, WaitReason
 from monitor.picker import Item
 from monitor.tmux import Server
@@ -294,9 +294,6 @@ class Delivery(TmuxTest):
             self.send("Notification", "%1", "claude")
         eventually(lambda: self.get("mark") == "R" and self.get("mark", "%1") == "W")
         self.assertEqual([Item(r, r.ref.aliases[0], "").status for r in inventory.rows(server)], ["RUN", "WAIT"])
-        for name in render.FORMATS:
-            self.assertIn(render.COLORS["W"], self.s.run("display", "-p", "#{E:" + name + "}"))
-        self.assertEqual([self.get(name) for name in "WRD"], ["1", "1", "0"])
 
     def test_stop_visibility_and_disable(self) -> None:
         self.s.run("split-window", "-d", "sleep 600")
@@ -349,11 +346,10 @@ class Delivery(TmuxTest):
             self.assertEqual(self.get("mark"), "R")
             latest = codec.decode_hint(eventually(lambda: self.get("inbox")))
             self.assertEqual(latest.event, Event.STOP)
-        eventually(lambda: self.get("D") == "1")
+        eventually(lambda: self.get("mark") == "D" and not self.get("cursor"))
         self.assertFalse(self.get("inbox"))
         self.assertEqual(codec.decode(self.get("record")).revision, latest.revision)
         self.assertEqual(self.get("mark"), "D")
-        self.assertEqual([self.get(name) for name in "WRD"], ["0", "0", "1"])
         self.assertFalse(self.get("cursor"))
 
     def test_old_inbox_cannot_follow_owner_or_epoch(self) -> None:

@@ -14,7 +14,7 @@ from tests.support import IDLE, WAIT, WORK, TmuxTest, eventually
 class PickerTest(TmuxTest):
     def setUp(self) -> None:
         super().setUp()
-        self.s.run("split-window", "-d", "sleep 600")
+        self.s.run("set", "-g", "@agent-monitor-side-mode", "popup", ";", "split-window", "-d", "sleep 600")
         self.s.run("resize-pane", "-Zt", "%0")
         self.s.run("new", "-ds", "two", "sleep 600")
         self.s.agent("codex", "tool\n\n\n\n\n" + WAIT, "%2")
@@ -22,7 +22,7 @@ class PickerTest(TmuxTest):
         self.c = self.s.attach()
         self.server = Server.connect(self.s.socket)
         self.place_marker_under_panel("%0")
-        eventually(lambda: self.s.run("display", "-p", "#{@am_W}") == "1")
+        eventually(lambda: self.s.run("display", "-pt", "%2", "#{@am_mark}") == "W")
 
     def place_marker_under_panel(self, pane: str) -> None:
         width = int(self.s.run("display", "-pt", pane, "#{pane_width}"))
@@ -49,6 +49,15 @@ class PickerTest(TmuxTest):
         self.c.send(b"/code" + chord)
         self.wait_for_dismissal()
         self.assertEqual(self.s.run("display", "-pt", "%0", "#{window_layout} #{window_zoomed_flag}"), original)
+
+    def test_occupied_side_key_keeps_wide_picker_and_user_binding(self) -> None:
+        self.s.run("bind", "B", "set", "-g", "@user_side", "pressed")
+        self.s.cli("install")
+        self.c.send(b"\x02B")
+        eventually(lambda: self.s.run("show", "-gqv", "@user_side") == "pressed")
+        self.popup(b"\x02G")
+        self.c.send(b"q")
+        self.wait_for_dismissal()
 
     def test_panel_uses_client_right_edge_from_left_split(self) -> None:
         self.s.run("resize-pane", "-Zt", "%0", ";", "select-layout", "-t", "@0", "even-horizontal")
@@ -125,7 +134,8 @@ class PickerTest(TmuxTest):
             jump.assert_not_called()
 
     def test_sidebar_mouse_scroll_without_focus_and_jump(self) -> None:
-        self.s.run("resize-pane", "-Zt", "%0", ";", "set", "-g", "@agent-monitor-side-mode", "session")
+        self.s.run("resize-pane", "-Zt", "%0", ";", "set", "-g", "@agent-monitor-side-mode", "session",
+                   ";", "set", "-g", "@agent-monitor-side-start", "off")
         self.s.cli("install")
         self.prepare_mouse_list()
         self.c.send(b"\x02B")
@@ -183,7 +193,8 @@ class PickerTest(TmuxTest):
     def test_rendered_session_rows_and_edit_keys(self) -> None:
         self.s.run("resize-pane", "-Zt", "%0")
         self.s.agent("codex", WAIT)
-        self.s.run("set", "-g", "@agent-monitor-side-mode", "session")
+        self.s.run("set", "-g", "@agent-monitor-side-mode", "session",
+                   ";", "set", "-g", "@agent-monitor-side-start", "off")
         self.s.cli("install")
         self.s.cli("scan")
         server = Server.connect(self.s.socket)
@@ -191,11 +202,7 @@ class PickerTest(TmuxTest):
             labels.save(server, row, "a界" * 15)
         self.c.send(b"\x02B")
 
-        def panel() -> str:
-            return self.s.run("list-panes", "-f", "#{m:* panel *,#{pane_start_command}}", "-F", "#{pane_id}")
-
-        side = eventually(panel)
-
+        side = eventually(self.s.panel)
         rows = self.s.capture_until(side, "a界").splitlines()[1:3]
         for sid in ("$0", "$1"):
             self.assertIn(f"{sid}:0.0 a界", "\n".join(rows))

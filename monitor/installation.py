@@ -2,7 +2,7 @@ import base64
 import json
 import re
 
-from . import render, schedule, sidebar
+from . import schedule, sidebar
 from .tmux import Server, TmuxError
 
 PREFIX_KEY = re.compile("[A-LN-Z]")
@@ -43,7 +43,8 @@ def _valid(data: dict) -> bool:
         and isinstance(keys, dict)
         and all(PREFIX_KEY.fullmatch(k) and _text(v) for k, v in keys.items())
         and isinstance(formats, dict)
-        and all(k in (*render.FORMATS, "status-right") and _pair(v) for k, v in formats.items())
+        and all(k in ("window-status-format", "window-status-current-format", "status-right") and _pair(v)
+                for k, v in formats.items())
         and isinstance(hooks, dict)
         and all(scope in ("-g", "-gw") and _strings(slots) and all(map(_slot, slots))
                 for scope, slots in hooks.items())

@@ -7,8 +7,8 @@ installs the public plugin for you. No fork or manual clone is required.
 ## Quickstart
 
 Paste this block into `~/.tmux.conf` **before** the line that runs TPM.
-It sets up a right sidebar that follows your active window. For a popup
-instead, change `session` to `popup`. Both support `left` and `right`.
+The default panel opens on the right and follows your active window.
+Set `@agent-monitor-side-position` to `left` to move it.
 
 ```tmux
 # -----BEGIN----- tmux-agent-monitor
@@ -21,16 +21,11 @@ instead, change `session` to `popup`. Both support `left` and `right`.
 
 set -g @plugin 'shivamshivanshu/tmux-agent-monitor'
 # set -g @agent-monitor-python '/absolute/path/to/python3.14'
-set -g @agent-monitor-side-mode 'session'
 set -g @agent-monitor-side-position 'right'
 set -g @agent-monitor-side-width '34'
 set -g @agent-monitor-min-work-width '80'
-set -g @agent-monitor-side-start 'off'
-set -g @agent-monitor-style 'auto'
-set -g @agent-monitor-summary 'on'
 set -g @agent-monitor-diagnostics 'off'
 
-set -g @agent-monitor-key-side 'B'
 set -g @agent-monitor-key-picker 'G'
 set -g @agent-monitor-key-attention 'A'
 set -g @agent-monitor-key-next 'J'
@@ -55,9 +50,11 @@ For mouse navigation, enable `set -g mouse on` in your tmux configuration.
 Click a live agent to jump or scroll to move the highlight. Mouse support
 depends on your terminal and Python curses build.
 
-The plugin defaults to a popup when you omit the side mode. For a session
-split, set `@agent-monitor-side-start` to `on` to open it automatically.
-The default sizes require 115 columns, including one column for the border.
+The panel opens automatically on attached, unzoomed windows with at least
+115 columns. It stays hidden in linked windows and with synchronized panes.
+Closing it with **prefix + B** persists across reloads. If your old config
+sets `@agent-monitor-side-start off`, change it to `on` for automatic startup.
+Set `@agent-monitor-side-mode popup` for a temporary picker instead.
 See [controls and settings](README.md#controls) for details.
 
 If you plan to move a checkout installed by an older version, update and

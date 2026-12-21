@@ -8,6 +8,7 @@ from tests.support import IDLE, TmuxTest, eventually
 
 class LabelTest(TmuxTest):
     def test_literal_and_reload_reset(self) -> None:
+        self.s.run("set", "-g", "@agent-monitor-side-start", "off")
         self.s.agent("codex", IDLE)
         self.s.cli("install")
         c = self.s.attach()

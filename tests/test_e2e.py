@@ -28,10 +28,17 @@ class ColdStartTest(unittest.TestCase):
         eventually(lambda: s.run("display", "-p", "#{@am_mark}") == "W")
         self.assertEqual(s.run("show", "-gv", "prefix"), "C-a")
         client = s.attach()
-        client.send(b"\x01B")
         eventually(lambda: s.run("display", "-p", "#{window_panes}") == "2")
         self.assertEqual(s.run("display", "-p", "#{pane_id}"), "%0")
         self.assertEqual(s.run("display", "-p", "-t", "%1", "#{pane_width}:#{pane_at_right}"), "34:1")
+        s.capture_until("%1", "WAIT")
+        client.send(b"\x01B")
+        eventually(lambda: s.run("display", "-p", "#{window_panes}") == "1")
+        s.run("source-file", str(config))
+        s.cli("scan")
+        self.assertEqual(s.run("display", "-p", "#{window_panes}"), "1")
+        client.send(b"\x01B")
+        eventually(lambda: s.run("display", "-p", "#{window_panes}") == "2")
         self.assertFalse((s.home / ".codex").exists())
         self.assertFalse((s.home / ".claude").exists())
         s.cli("disable")
@@ -55,6 +62,7 @@ class IntegrationTest(TmuxTest):
     def test_copied_theme_and_legacy_hook(self) -> None:
         config = self.s.home / "theme.conf"
         config.write_text(
+            "set -g @agent-monitor-style auto\n"
             "set -g prefix C-a\nset -g focus-events on\nset -g status-right-length 40\n"
             "set -g status-right '#[fg=#689d6a]#[bg=#689d6a,fg=#282828,bold]  %H:%M  '\n"
             "setw -g window-status-format '#[fg=#a89984,bg=#3c3836,nobold] #I:#W#{?#{@claude_state}, #[default]  , }'\n"
@@ -69,7 +77,9 @@ class IntegrationTest(TmuxTest):
             self.s.run("set", "-w", "@claude_state", "busy")
             eventually(lambda: self.s.run("display", "-p", "#{@am_mark}") == "W")
             fmt = self.s.run("display", "-p", "#{E:window-status-current-format}")
-            self.assertEqual(fmt.count("fb4934"), 1)
+            self.assertIn("bg=#458588", fmt)
+            self.assertNotIn("fb4934", fmt)
+            self.assertEqual(self.s.run("show", "-gwv", "window-status-current-format"), base)
         self.s.cli("disable")
         self.assertEqual(self.s.run("show", "-gwv", "window-status-current-format"), base)
         self.assertEqual(self.s.run("show", "-wv", "@claude_state"), "busy")

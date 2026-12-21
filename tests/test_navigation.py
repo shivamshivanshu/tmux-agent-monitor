@@ -17,7 +17,7 @@ class NavigationTest(TmuxTest):
         self.s.agent("codex", WAIT, "%1")
         self.s.agent("claude", CLAUDE, "%2")
         self.s.cli("install")
-        eventually(lambda: self.s.run("display", "-p", "#{@am_W}") == "2")
+        eventually(lambda: self.s.run("list-panes", "-a", "-F", "#{@am_mark}", "-f", "#{@am_mark}") == "W\nW")
         self.client = self.s.attach()
         self.server = Server.connect(self.s.socket)
 
