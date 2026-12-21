@@ -1,5 +1,4 @@
 import base64
-import binascii
 import os
 import subprocess
 import time
@@ -57,7 +56,7 @@ def custom(row: Row) -> str:
     if row.ref.label.startswith(prefix) and len(row.ref.label) < 1024:
         try:
             return clip(base64.urlsafe_b64decode(row.ref.label[len(prefix):]).decode(), 48)
-        except ValueError, binascii.Error:
+        except ValueError:
             pass
     return ""
 

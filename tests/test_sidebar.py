@@ -382,6 +382,7 @@ class SidebarTest(TmuxTest):
                    ";", "set", "-g", "@agent-monitor-min-work-width", "99",
                    ";", "resize-window", "-x", "119")
         self.start()
+        self.assertEqual(self.s.run("show", "-sv", "@am_side_config"), "20:99:on:right")
         self.assertFalse(self.sides())
         self.assertEqual(sidebar.entries(self.server), [("$0", "on")])
         for width in ("120", "180"):

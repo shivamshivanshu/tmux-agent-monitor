@@ -33,6 +33,14 @@ class Settings:
     start: str = "on"
     position: Position = Position.RIGHT
 
+    def token(self) -> str:
+        return f"{self.width}:{self.min_work}:{self.start}:{self.position}"
+
+    @classmethod
+    def parse(cls, value: str) -> Settings:
+        width, minimum, start, position = value.split(":")
+        return cls(int(width), int(minimum), start, Position(position))
+
 
 def option(session: str) -> str:
     return "@am_side_" + session[1:]
@@ -133,7 +141,7 @@ def placement(server: Server, dest: Window, session: str, side: Launch | None, s
         target = side.pane
         owner = side.identity
     else:
-        corner = dest.window + ".{top-" + settings.position.value + "}"
+        corner = dest.window + ".{top-" + settings.position + "}"
         target = shlex.quote(corner)
         nonce = secrets.token_hex(12)
         pending = f"{server.epoch}:{nonce}"
@@ -151,7 +159,7 @@ def placement(server: Server, dest: Window, session: str, side: Launch | None, s
 
 
 def resize(server: Server, source: Window, side: Launch, settings: Settings) -> None:
-    edge = "#{==:#{pane_at_top}#{pane_at_bottom}#{pane_at_" + settings.position.value + "},111}"
+    edge = "#{==:#{pane_at_top}#{pane_at_bottom}#{pane_at_" + settings.position + "},111}"
     commands = [
         guarded(side.pane, edge, [f"resize-pane -t {side.pane} -x {settings.width}"]),
         f"set -s {option(side.session)} {side.identity}:{source.width}",
@@ -288,8 +296,7 @@ def sync(server: Server, *, hidden_only: bool = False) -> set[str] | None:
         config = re.search(r'^@am_side_config "?([^"\n]+)"?$', options, re.M)
         if not config:
             return
-        width, minimum, start, position = config[1].split(":")
-        settings = Settings(int(width), int(minimum), start, Position(position))
+        settings = Settings.parse(config[1])
         active = dict(parse_entries(options))
         live = set()
         if settings.start == "on":

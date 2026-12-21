@@ -110,7 +110,7 @@ class Codec(unittest.TestCase):
 
     def test_corrupt_record_means_no_prior_state(self) -> None:
         valid = encode(PENDING)
-        for token in ("", "v1_#{}", valid[:-2], "v2_" + valid[3:], valid * 4, valid + "="):
+        for token in ("", "v1_a", "v1_#{}", valid[:-2], "v2_" + valid[3:], valid * 4, valid + "="):
             self.assertIsNone(decode(token))
         for key, value in (
             ("phase", "dead"), ("kind", "A"), ("fingerprint", "hello"), ("armed", False),

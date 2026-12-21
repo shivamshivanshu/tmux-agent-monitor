@@ -18,7 +18,7 @@ class SavedChats:
         size = max(1, height - 2)
         offset = max(0, self.choice - size + 1)
         for i, chat in enumerate(chats[offset:offset + size], offset):
-            line(i - offset + 1, f" {chat.kind.value:6} {chat.target}  {chat.cwd}",
+            line(i - offset + 1, f" {chat.kind:6} {chat.target}  {chat.cwd}",
                  curses.A_REVERSE if i == self.choice else 0)
         if not chats:
             line(2, " No saved chats", 0)

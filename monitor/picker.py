@@ -87,7 +87,7 @@ class Item:
     @property
     def status(self) -> str:
         return {"W": "WAIT", "D": "DONE", "R": "RUN"}.get(
-            self.row.state.mark, self.row.state.phase.value.upper())
+            self.row.state.mark, self.row.state.phase.upper())
 
     @property
     def detail(self) -> str:
@@ -110,7 +110,7 @@ class Item:
             reason = state.rule if state.mark == "W" and state.rule in WAIT else ""
             status += f" {reason:10}"
         elapsed = f" {age(int(now - state.since)):>3}"
-        kind = f" {state.kind.value:6}"
+        kind = f" {state.kind:6}"
         name_space = width - len(status + elapsed + position) - 2
         if name_space - len(kind) < 9:
             kind = ""
@@ -177,6 +177,7 @@ class Picker:
         rows = sorted(filter(self.matches, inventory.rows(self.server)), key=navigate.priority)
         named = [(row, labels.custom(row)) for row in rows]
         self.labels.prepare([row for row, label in named if self.group or not label])
+        query = self.query.casefold()
         items = []
         for row, label in named:
             aliases = (navigate.preferred(row.ref, self.client),)
@@ -188,7 +189,7 @@ class Picker:
                 name = label or self.labels.name(row, alias)
                 if self.group and not name.startswith(self.labels.session(alias.session) + ":"):
                     name = self.labels.session(alias.session) + " " + name
-                if self.query.casefold() in (name + " " + row.state.kind.value).casefold():
+                if query in f"{name} {row.state.kind}".casefold():
                     items.append(Item(row, alias, name))
         if self.group and not self.peek:
             items.sort(key=lambda item: int(item.alias.session[1:]))

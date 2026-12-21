@@ -70,8 +70,8 @@ def report(server: Server, args: argparse.Namespace) -> None:
     for row in sorted(inventory.rows(server), key=priority):
         ref, state = row.ref, row.state
         if not args.json:
-            phase = "done" if state.mark == "D" else state.phase.value
-            print(ref.aliases[0].target(ref.pane), state.kind.value, phase)
+            phase = "done" if state.mark == "D" else state.phase
+            print(ref.aliases[0].target(ref.pane), state.kind, phase)
             continue
         agents.append(dict(pane=ref.pane, pane_index=ref.index, aliases=[asdict(a) for a in ref.aliases],
                            kind=state.kind, phase=state.phase, unread=state.unread, since=state.since,

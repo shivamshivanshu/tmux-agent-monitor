@@ -31,10 +31,10 @@ def side_settings(server: Server, warnings: list[str], session_side: bool) -> si
         return default
 
     try:
-        position = sidebar.Position(configured("side-position", defaults.position.value))
+        position = sidebar.Position(configured("side-position", defaults.position))
     except ValueError:
         position = defaults.position
-        warnings.append(f"invalid @agent-monitor-side-position, using {position.value}")
+        warnings.append(f"invalid @agent-monitor-side-position, using {position}")
     if not session_side:
         return sidebar.Settings(position=position)
 
@@ -226,7 +226,7 @@ def install(original: Server) -> None:
         if data.get("resurrect"):
             resurrect.apply(server, data["resurrect"])
         if session_side and ui:
-            server.publish(f"set -s @am_side_config {side.width}:{side.min_work}:{side.start}:{side.position.value}",
+            server.publish(f"set -s @am_side_config {side.token()}",
                            "set -s @am_session_side 1")
         for key, action in keys.items():
             command = key_command(server, action, session_side, side.position)

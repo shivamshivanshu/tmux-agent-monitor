@@ -19,12 +19,11 @@ CLEAR = PREFIX + b"\a"
 MAX_VALUE = 3072
 MAX_ROWS = 12
 MAX_SEQ = 2**53 - 1
-REASONS = {reason.value for reason in WaitReason}
 
 
 def reason(row: Row) -> str | None:
     state = row.state
-    return state.rule if state.phase == Phase.WAITING and state.rule in REASONS else None
+    return state.rule if state.phase == Phase.WAITING and state.rule in WaitReason else None
 
 
 def digest(value: object) -> str:
