@@ -39,10 +39,14 @@ def classify(identity: Identity, screen: Screen) -> Evidence:
             if _OPTION.fullmatch(line):
                 while index and _OPTION.fullmatch(lines[index - 1]):
                     index -= 1
-                heading = " ".join(lines[:index])
+                start = index
+                while start and not (lines[start - 1].startswith(rules.PROMPT)
+                                     or _OPTION.fullmatch(lines[start - 1])):
+                    start -= 1
+                heading = " ".join(lines[start:index])
                 controls = lines[-1]
-                if rules.dialog(heading, controls):
-                    return Evidence(Phase.WAITING, "choice")
+                if reason := rules.dialog(heading, controls):
+                    return Evidence(Phase.WAITING, reason.value)
                 return Evidence(Phase.UNKNOWN, "partial-choice")
             return rules.composer(lines[:index], lines[index:])
     return active

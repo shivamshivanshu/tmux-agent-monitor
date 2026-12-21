@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from ..model import Evidence, Phase
+from ..model import Evidence, Phase, WaitReason
 
 PROMPT = "❯"
 _INTERRUPT = re.compile(r"^(?:esc to interrupt|[✢✳✶✻✽·✦✷] .{1,120}esc to interrupt)")
@@ -10,13 +10,27 @@ _SPINNER = re.compile(r"^[✢✳✶✻✽✦✷] [\w -]{1,48}(?:…|\.\.\.)(?: \
 _SEPARATOR = re.compile(r"[─━]{4,}")
 _LABELED = re.compile(r"─{4,} [^\s─](?:[^─]{0,78}[^\s─])? ─+")
 _MODEL = re.compile(r"\b(?:opus|sonnet|haiku)\b")
+_PERMISSION = re.compile(r"\b(?:do you trust|trust this|grant (?:these |this )?(?:permissions?|access))\b")
+_APPROVAL = re.compile(r"\b(?:want to |like to )(?:proceed|run|edit|approve|make (?:the )?changes)\b")
 
 
-def dialog(heading: str, controls: str) -> bool:
-    return ("?" in heading or "elicitation" in heading or "requests input" in heading) and (
-        "esc to cancel" in controls or "enter to select" in controls
-        or "enter to confirm" in controls or "enter to submit" in controls
-    )
+def dialog(heading: str, controls: str) -> WaitReason | None:
+    if not any(text in controls for text in ("esc to cancel", "enter to select", "enter to confirm",
+                                             "enter to submit")):
+        return None
+    before, mark, after = heading.rpartition("?")
+    question = before.rpartition("?")[-1]
+    if _PERMISSION.search(question):
+        return WaitReason.PERMISSION
+    if any(text in question or text in after for text in ("elicitation", "requests input")):
+        return WaitReason.QUESTION
+    if not mark:
+        return None
+    if "enter to confirm" in controls or _APPROVAL.search(question):
+        return WaitReason.APPROVAL
+    if "enter to select" in controls or "enter to submit" in controls:
+        return WaitReason.QUESTION
+    return WaitReason.GENERIC
 
 
 def footer(lines: list[str]) -> Evidence:

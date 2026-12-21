@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import curses
 import os
 import time
+from dataclasses import replace
 from unittest.mock import Mock, patch
 
-from monitor import picker, sidebar
+from monitor import inventory, labels, navigate, picker, sidebar
 from monitor.inventory import clients
+from monitor.model import Phase
 from monitor.tmux import Server, TmuxError
-from tests.support import WAIT, TmuxTest, eventually
+from tests.support import WAIT, WORK, TmuxTest, eventually
 
 
 class PickerTest(TmuxTest):
@@ -77,6 +80,119 @@ class PickerTest(TmuxTest):
         self.c.send(b"\r")
         eventually(lambda: clients(self.server)[0].pane == "%2")
         eventually(lambda: not self.overlay())
+
+    def test_attention_in_both_popups(self) -> None:
+        for chord in (b"\x02B", b"\x02G"):
+            self.c.send(chord)
+            eventually(self.overlay)
+            screen = self.c.read(0.35)
+            self.assertIn(b"Waiting for approval", screen)
+            if chord == b"\x02G":
+                self.assertIn(b"approval", screen.split(b"Waiting")[0])
+            self.c.send(b"a")
+            self.assertIn(b"WAIT+DONE", self.c.read(0.35))
+            self.c.send(b"q")
+            self.wait_for_dismissal()
+
+    def test_enter_revalidates_attention_without_selecting_a_replacement(self) -> None:
+        self.s.agent("codex", WAIT, "%1")
+        self.s.cli("scan")
+        panel = picker.Picker(self.server, clients(self.server)[0], "side")
+        panel.key("a")
+        panel.refresh()
+        pane = panel.selected.row.ref.pane
+        (self.s.home / pane).write_text(WORK)
+        eventually(lambda: "Working" in self.s.run("capture-pane", "-pt", pane))
+        self.s.cli("scan")
+        self.assertEqual(self.s.run("display", "-pt", pane, "#{@am_mark}"), "R")
+        self.assertFalse(navigate.jump(self.server, panel.client, panel.selected.row, attention_only=True))
+        with patch.object(navigate, "jump", side_effect=AssertionError):
+            self.assertFalse(panel.key("\n"))
+        self.assertIsNone(panel.selected)
+        self.assertEqual(len(panel.items), 1)
+        self.assertFalse(panel.key("\n"))
+        self.assertEqual(clients(self.server)[0].pane, "%0")
+        panel.key("k")
+        self.assertNotEqual(panel.selected.row.ref.pane, pane)
+        self.assertTrue(panel.key("\n"))
+        self.assertEqual(clients(self.server)[0].pane, panel.selected.row.ref.pane)
+
+    def test_rendered_session_rows_and_edit_keys(self) -> None:
+        self.s.run("resize-pane", "-Zt", "%0")
+        self.s.agent("codex", WAIT)
+        self.s.run("set", "-g", "@agent-monitor-side-mode", "session")
+        self.s.cli("install")
+        self.s.cli("scan")
+        server = Server.connect(self.s.socket)
+        for row in inventory.rows(server):
+            labels.save(server, row, "a界" * 15)
+        self.c.send(b"\x02B")
+
+        def panel() -> str:
+            return self.s.run("list-panes", "-f", "#{m:* panel *,#{pane_start_command}}", "-F", "#{pane_id}")
+
+        eventually(panel)
+        side = panel()
+
+        def view() -> str:
+            return self.s.run("capture-pane", "-pt", side)
+
+        eventually(lambda: "a界" in view())
+        rows = view().splitlines()[1:3]
+        for sid in ("$0", "$1"):
+            self.assertIn(f"{sid}:0.0 a界", "\n".join(rows))
+        for row in rows:
+            self.assertIn("WAIT", row)
+            self.assertTrue(row.endswith("…"), row)
+            self.assertLessEqual(sum(map(labels.cells, row)), 33)
+        self.assertRegex(self.s.run("capture-pane", "-ept", side), r"38;5;203")
+        self.s.run("select-pane", "-t", side)
+        self.c.send(b"?")
+        eventually(lambda: "toggle WAIT + DONE" in view())
+        self.c.send(b"?a\t/a\r")
+        eventually(lambda: "WAIT+DONE" in view() and "W1" in view() and "a界" in view())
+        self.c.send(b"na")
+        eventually(lambda: "Name: a" in view() and "WAIT+DONE" in view())
+        self.c.send(b"\x1b")
+        eventually(lambda: "Name:" not in view())
+        self.c.send(b"va")
+        eventually(lambda: "WAIT+DONE  Preview" in view())
+        self.c.send(b"q/zz\r")
+        eventually(lambda: "No matching WAIT or DONE" in view())
+        self.c.send(b"a")
+        eventually(lambda: "No matching agents" in view())
+
+    def test_reordering_done_and_monochrome_unknown_detail(self) -> None:
+        panel = picker.Picker(self.server, clients(self.server)[0], "session")
+        row, = inventory.rows(self.server)
+        done = replace(row, ref=replace(row.ref, pane="%1", index=1),
+                       state=replace(row.state, phase=Phase.IDLE, unread=True, since=100))
+        unknown = replace(row, state=replace(row.state, phase=Phase.UNKNOWN, rule="partial-prompt"))
+        panel.key("a")
+        with patch.object(inventory, "rows", return_value=[row, done]):
+            panel.refresh()
+        panel.key("j")
+        self.assertEqual(panel.selected.status, "DONE")
+        with patch.object(inventory, "rows", return_value=[unknown, done]):
+            panel.refresh()
+            self.assertEqual(panel.items, [panel.selected])
+            panel.key("a")
+            panel.refresh()
+        win = Mock()
+        win.getmaxyx.return_value = (15, 34)
+        with patch("curses.has_colors", return_value=False), patch("time.time", return_value=3800):
+            panel.draw(win)
+            _, _, text, style = win.addstr.call_args_list[1].args
+            self.assertIn("DONE", text)
+            self.assertIn("1h", text)
+            self.assertEqual(style, curses.A_REVERSE)
+            panel.key("j")
+            panel.draw(win)
+            self.assertIn("Incomplete prompt", win.addstr.call_args_list[-2].args[2])
+        state = replace(row.state, rule="untrusted")
+        item = picker.Item(replace(row, state=state), row.ref.aliases[0], "name")
+        self.assertEqual(item.detail, "Waiting for input")
+        self.assertNotIn(state.rule, item.line(80, time.time(), False))
 
     def test_session_retries_then_honors_preview_deadline_and_stale_epoch(self) -> None:
         nonce = "a" * 24

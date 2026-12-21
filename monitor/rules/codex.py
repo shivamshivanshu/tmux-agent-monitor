@@ -2,22 +2,27 @@ from __future__ import annotations
 
 import re
 
-from ..model import Evidence, Phase
+from ..model import Evidence, Phase, WaitReason
 
 PROMPT = "›"
 _SEPARATOR = re.compile(r"─{4,}")
 _PROGRESS = re.compile(r"[•◦⠁-⣿] .{1,140}esc to interrupt\)?$")
 _QUEUED = re.compile(r"^(?:(?:↑|up)(?: to)?|shift\+←) edit last queued message")
-_APPROVALS = (
-    "trust this folder?", "do you trust", "would you like to run the following command?",
-    "would you like to make the following edits?", "would you like to grant these permissions?",
-)
+_PERMISSIONS = ("trust this folder?", "do you trust", "would you like to grant these permissions?")
+_APPROVALS = ("would you like to run the following command?", "would you like to make the following edits?")
 
 
-def dialog(heading: str, controls: str) -> bool:
-    if any(text in heading for text in _APPROVALS):
-        return "enter to confirm" in controls or "enter to continue" in controls
-    return "?" in heading and ("to submit answer" in controls or "to add notes" in controls)
+def dialog(heading: str, controls: str) -> WaitReason | None:
+    if "?" in heading and ("to submit answer" in controls or "to add notes" in controls):
+        return WaitReason.QUESTION
+    if "enter to confirm" in controls or "enter to continue" in controls:
+        permission = max(heading.rfind(text) for text in _PERMISSIONS)
+        approval = max(heading.rfind(text) for text in _APPROVALS)
+        if permission > approval:
+            return WaitReason.PERMISSION
+        if approval >= 0:
+            return WaitReason.APPROVAL
+    return None
 
 
 def footer(lines: list[str]) -> Evidence:

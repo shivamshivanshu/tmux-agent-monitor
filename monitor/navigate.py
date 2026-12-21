@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 
-from . import inventory, process, schedule
+from . import codec, inventory, process, schedule
 from .inventory import Client
 from .model import Alias, Identity, PaneRef, Phase, Row
 from .tmux import Server, TmuxError, inherited
@@ -101,21 +101,27 @@ def origin(server: Server, client: Client) -> str | None:
     raise TmuxError("origin process unavailable")
 
 
-def jump(server: Server, client: Client, row: Row, alias: Alias | None = None) -> None:
+def jump(server: Server, client: Client, row: Row, alias: Alias | None = None, *,
+         attention_only: bool = False) -> bool:
     with server.writer():
         value = origin(server, client)
         ref = live_ref(server, row)
+        if attention_only:
+            current = codec.decode(ref.record)
+            if not current or current.fingerprint != row.state.fingerprint or current.mark not in ("W", "D"):
+                return False
         choice = alias or preferred(ref, client)
         if not any(a.window == choice.window and a.session == choice.session for a in ref.aliases):
             raise TmuxError("agent moved")
         target = choice.target(ref.pane)
         if target == client.target:
             message(server, client, "Agent already selected")
-            return
+            return True
         switch(server, client, target)
         if value:
             server.publish(f"set -s @am_origin_{client.key} '{value}'")
     server.call("run-shell", "-b", schedule.callback(server, "scan event"))
+    return True
 
 
 def back(server: Server, client: Client) -> None:

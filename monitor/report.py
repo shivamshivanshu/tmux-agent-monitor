@@ -8,7 +8,7 @@ import time
 from dataclasses import replace
 
 from . import codec, inventory, process, schedule
-from .model import Event, Hint, Identity, Kind, PaneState, Phase
+from .model import Event, Hint, Identity, Kind, PaneState, Phase, WaitReason
 from .tmux import Server, TmuxError
 
 BUDGET = 0.2
@@ -33,7 +33,7 @@ def merge(prior: PaneState | None, inbox: Hint | None, new: Hint) -> Hint | None
         prior = None
     if new.revision <= max(prior.revision if prior else 0, inbox.revision if inbox else 0):
         return None
-    sample = None if inbox else replace(new, event=Event.SAMPLE, session="", turn="")
+    sample = None if inbox else replace(new, event=Event.SAMPLE, session="", turn="", reason=None)
     if new.event == Event.REQUEST:
         return sample
 
@@ -75,14 +75,14 @@ def merge(prior: PaneState | None, inbox: Hint | None, new: Hint) -> Hint | None
     bound_session = new.session or session
     bound_turn = new.turn or turn
     enriched = (bound_session, bound_turn) != (session, turn)
-    if inbox and new.event == inbox.event:
+    if inbox and new.event == inbox.event and new.reason == inbox.reason:
         return replace(inbox, session=bound_session, turn=bound_turn) if enriched else None
-    if not enriched and not inbox and prior and prior.source == "hook" and prior.rule == new.event.value.lower():
+    if not enriched and not inbox and prior and prior.source == "hook" and prior.rule == new.rule:
         return sample
     return replace(new, session=bound_session, turn=bound_turn, opened=bool(inbox and inbox.opened))
 
 
-def submit(agent: str, event: str, session_id: str, turn_id: str) -> None:
+def submit(agent: str, event: str, session_id: str, turn_id: str, reason: WaitReason | None = None) -> None:
     revision = time.monotonic_ns()
     pane = os.getenv("TMUX_PANE", "")
     if not re.fullmatch(r"%[0-9]+", pane) or not os.getenv("TMUX"):
@@ -106,7 +106,7 @@ def submit(agent: str, event: str, session_id: str, turn_id: str) -> None:
             prior = codec.decode(ref.record)
             inbox = pending(ref.inbox, server.epoch, owner, prior, time.monotonic())
             new = Hint(server.epoch, owner.fingerprint, kind, revision, action,
-                       digest(session_id), digest(turn_id))
+                       digest(session_id), digest(turn_id), reason=reason)
             hint = merge(prior, inbox, new)
             commands = [schedule.dispatch(server)]
             if hint:

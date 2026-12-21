@@ -34,6 +34,13 @@ def clip(text: str, width: int) -> str:
     return "".join(out)
 
 
+def ellipsize(text: str, width: int) -> str:
+    if width <= 0:
+        return ""
+    shown = clip(text, width)
+    return shown if shown == text else clip(shown, width - 1) + "…"
+
+
 def save(server: Server, row: Row, text: str) -> None:
     if text != clip(text, 48) or len(text) > 128:
         raise TmuxError("label must fit 48 cells without controls")
@@ -64,7 +71,7 @@ def project(path: str) -> str:
                                     check=True, capture_output=True, timeout=0.15,
                                     env={"PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1",
                                          "GIT_CONFIG_GLOBAL": os.devnull})
-            return clip(os.path.basename(path) + " " + result.stdout.decode().strip(), 48)
+            return ellipsize(os.path.basename(path) + " " + result.stdout.decode().strip(), 48)
         except subprocess.CalledProcessError as error:
             if error.returncode != DETACHED_HEAD:
                 break
@@ -84,7 +91,7 @@ class Labels:
     def session(self, sid: str) -> str:
         if sid not in self.sessions:
             name = self.server.call("display", "-pt", sid + ":", "#{session_name}")
-            self.sessions[sid] = clip(name, 24)
+            self.sessions[sid] = ellipsize(name, 24)
         return self.sessions[sid]
 
     def name(self, row: Row, alias: Alias) -> str:

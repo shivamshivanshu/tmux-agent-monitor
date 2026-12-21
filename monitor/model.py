@@ -20,6 +20,13 @@ class Phase(str, Enum):
     SUSPENDED = "suspended"
 
 
+class WaitReason(str, Enum):
+    APPROVAL = "approval"
+    PERMISSION = "permission"
+    QUESTION = "question"
+    GENERIC = "generic"
+
+
 @dataclass(frozen=True)
 class Alias:
     session: str
@@ -151,6 +158,11 @@ class Hint:
     session: str = ""
     turn: str = ""
     opened: bool = False
+    reason: WaitReason | None = None
+
+    @property
+    def rule(self) -> str:
+        return self.reason.value if self.reason else self.event.value.lower()
 
     @property
     def received(self) -> float:

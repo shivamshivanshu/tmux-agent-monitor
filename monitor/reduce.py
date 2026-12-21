@@ -23,7 +23,7 @@ def consume(state: PaneState, hint: Hint, evidence: Evidence, viewed: bool, wall
             return state
         phase = Phase.IDLE
         unread = not (viewed or (state.seen and not hint.opened))
-    return replace(state, phase=phase, source="hook", rule=hint.event.value.lower(),
+    return replace(state, phase=phase, source="hook", rule=hint.rule,
                    session=hint.session or state.session, turn=hint.turn if hint.opened else hint.turn or state.turn,
                    since=state.since if phase == state.phase and not hint.opened else wall,
                    ready=None, seen=False, unread=unread, closed=phase == Phase.IDLE,

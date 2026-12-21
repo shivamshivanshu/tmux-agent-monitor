@@ -30,6 +30,31 @@ def phase(kind: Kind, text: str) -> Phase:
 
 
 class Rules(unittest.TestCase):
+    def test_reason_requires_a_current_dialog(self) -> None:
+        codex = "\n› 1. Yes\n  2. No\nEnter to confirm"
+        claude = "\n❯ 1. Yes\n  2. No\nEsc to cancel"
+        for kind, dialog, reason in (
+            (Kind.CODEX, "Would you like to run the following command?" + codex, "approval"),
+            (Kind.CODEX, "Would you like to make the\nfollowing edits?" + codex, "approval"),
+            (Kind.CODEX, "Would you like to grant these permissions?" + codex, "permission"),
+            (Kind.CODEX, "Which way?\n› 1. Left\nEnter to submit answer", "question"),
+            (Kind.CLAUDE, "Do you want to proceed?" + claude, "approval"),
+            (Kind.CLAUDE, "Do you trust this folder?" + claude + " or Enter to confirm", "permission"),
+            (Kind.CLAUDE, "MCP elicitation" + claude, "question"),
+            (Kind.CLAUDE, "MCP elicitation: proceed?" + claude + " or Enter to confirm", "question"),
+            (Kind.CLAUDE, "Which tests to run?" + claude + " or Enter to select", "question"),
+            (Kind.CLAUDE, "Something else?" + claude, "generic"),
+        ):
+            with self.subTest(dialog=dialog):
+                owner = Identity(kind, "a" * 32, 2, 2, "native")
+                history = "Trust this folder?" + (codex if kind == Kind.CODEX else claude)
+                live = history + "\n" + dialog
+                evidence = classify(owner, Screen(live))
+                self.assertEqual((evidence.phase, evidence.rule), (Phase.WAITING, reason))
+                self.assertEqual(phase(kind, live + "\n" + PROMPTS[kind]), Phase.IDLE)
+                self.assertEqual(phase(kind, live + "\n" + SPINNERS[kind]), Phase.WORKING)
+                self.assertEqual(phase(kind, history + "\n" + dialog[dialog.index("\n"):]), Phase.UNKNOWN)
+
     def test_dialog_wins_over_spinner_but_loses_to_newer_prompt(self) -> None:
         codex = "\n› 1. Yes, proceed (y)\n  2. No (esc)\nPress enter to confirm or esc to cancel"
         claude = "\n❯ 1. Yes\n  2. No\nEsc to cancel"

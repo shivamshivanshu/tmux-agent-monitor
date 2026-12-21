@@ -35,9 +35,9 @@ class HookTest(unittest.TestCase):
 import json
 from pathlib import Path
 
-def submit(agent, event, session, turn):
+def submit(agent, event, session, turn, reason):
     with (Path.home() / 'calls').open('a') as out:
-        print(json.dumps([agent, event, session, turn]), file=out)
+        print(json.dumps([agent, event, session, turn, reason]), file=out)
     raise RuntimeError('simulate a failed report')
 """)
         self.calls = self.s.home / "calls"
@@ -81,7 +81,8 @@ def submit(agent, event, session, turn):
                         self.assertEqual(json.loads(stdout), {"terminalSequence": osc.decode()})
                     else:
                         self.assertEqual(stdout, b"")
-                    self.assertEqual(json.loads(self.calls.read_text()), [agent, event, "s", "t"])
+                    reason = "permission" if event == "Notification" else None
+                    self.assertEqual(json.loads(self.calls.read_text()), [agent, event, "s", "t", reason])
                     self.calls.write_text("")
 
     def test_exclusive_override_and_checkout_precedence(self) -> None:
@@ -97,7 +98,7 @@ def submit(agent, event, session, turn):
                 self.invoke(["sh", "-c", command], {"hook_event_name": "Stop"}, env)
             self.assertEqual(self.calls.read_text(), "")
             self.invoke(["sh", "-c", command], {"hook_event_name": "Stop"}, self.output)
-            self.assertEqual(json.loads(self.calls.read_text()), [agent, "Stop", "", ""])
+            self.assertEqual(json.loads(self.calls.read_text()), [agent, "Stop", "", "", None])
             self.calls.write_text("")
         first = self.s.home / ".tmux/plugins/tmux-agent-monitor"
         first.mkdir(parents=True)
@@ -116,6 +117,7 @@ def submit(agent, event, session, turn):
             self.assertIsNone(parse([], invalid))
         for args, data in (
             ([], dict(ASK, notification_type="idle_prompt")), ([], dict(ASK, agent="codex")),
+            ([], dict(ASK, notification_type=[])),
             ([], dict(ASK, hook_event_name=None)), ([], dict(ASK, message=[])),
             ([], dict(ASK, session_id={})), ([], dict(message="legacy", notification_type="idle")),
             ([], dict(hook_event_name="Notification")), ([], PERMISSION), (["--agent", "codex"], ASK),
@@ -152,6 +154,7 @@ def submit(agent, event, session, turn):
                 self.assertIn(expected, output)
                 self.assertNotIn(b"\x1bPtmux;", output)
         self.assertEqual(len(self.calls.read_text().splitlines()), 5)
+        self.assertEqual(json.loads(self.calls.read_text().splitlines()[0])[-1], "question")
 
     def test_direct_controlling_tty(self) -> None:
         master, slave = pty.openpty()
@@ -165,4 +168,4 @@ def submit(agent, event, session, turn):
         self.assertEqual((result.stdout, result.stderr), (b"", b""))
         self.assertTrue(select.select([master], [], [], 1)[0])
         self.assertEqual(os.read(master, 4096), CLAUDE_OSC)
-        self.assertEqual(json.loads(self.calls.read_text()), ["claude", "Notification", "", ""])
+        self.assertEqual(json.loads(self.calls.read_text()), ["claude", "Notification", "", "", "permission"])

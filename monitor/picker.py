@@ -3,13 +3,52 @@ from __future__ import annotations
 import curses
 import os
 import time
+from collections import Counter
 from dataclasses import dataclass
 
 from . import inventory, labels, navigate, schedule
 from .install import setting
 from .inventory import Client
-from .model import Alias, Phase, Row
+from .model import Alias, Phase, Row, WaitReason
 from .tmux import Server, TmuxError
+
+UNKNOWN = {
+    "overflow": "Screen too large",
+    "incomplete": "Screen empty or incomplete",
+    "viewer": "Viewing help or history",
+    "partial-choice": "Incomplete dialog",
+    "partial-prompt": "Incomplete prompt",
+    "capture-unavailable": "Cannot read pane",
+    "unverified": "Cannot verify process",
+    "unavailable": "Process unavailable",
+}
+WAIT = {
+    WaitReason.APPROVAL: "Waiting for approval",
+    WaitReason.PERMISSION: "Waiting for permission",
+    WaitReason.QUESTION: "Waiting for an answer",
+}
+
+
+def palette() -> dict[str, int]:
+    try:
+        if not curses.has_colors():
+            return {}
+        curses.use_default_colors()
+        colors = {"W": 203, "D": 71, "R": 172} if curses.COLORS >= 256 else {
+            "W": curses.COLOR_RED, "D": curses.COLOR_GREEN, "R": curses.COLOR_YELLOW,
+        }
+        for pair, color in enumerate(colors.values(), 1):
+            curses.init_pair(pair, color, -1)
+        return {mark: curses.color_pair(pair) for pair, mark in enumerate(colors, 1)}
+    except curses.error:
+        return {}
+
+
+def age(seconds: int) -> str:
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if seconds >= size:
+            return f"{seconds // size}{unit}"
+    return f"{max(0, seconds)}s"
 
 
 @dataclass(frozen=True)
@@ -19,13 +58,42 @@ class Item:
     name: str
 
     @property
-    def key(self) -> tuple[str, str, str]:
-        return (*self.row.key, self.alias.session)
+    def key(self) -> tuple[str, str, str, str]:
+        return (*self.row.key, self.alias.session, self.alias.window)
 
     @property
     def status(self) -> str:
         return {"W": "WAIT", "D": "DONE", "R": "RUN"}.get(
             self.row.state.mark, self.row.state.phase.value.upper())
+
+    @property
+    def detail(self) -> str:
+        state = self.row.state
+        if state.phase == Phase.WAITING:
+            return WAIT.get(state.rule, "Waiting for input")
+        if state.phase == Phase.UNKNOWN:
+            return UNKNOWN.get(state.rule, "Unrecognized screen")
+        return ""
+
+    @property
+    def position(self) -> str:
+        return f"{self.alias.index}.{self.row.ref.index}"
+
+    def line(self, width: int, now: float, shared: bool) -> str:
+        state = self.row.state
+        position = f"{self.alias.session}:{self.position}" if shared else self.position
+        status = f" {self.status:4}"
+        if width >= 54:
+            reason = state.rule if state.mark == "W" and state.rule in WAIT else ""
+            status += f" {reason:10}"
+        elapsed = f" {age(int(now - state.since)):>3}"
+        kind = f" {state.kind.value:6}"
+        name_space = width - len(status + elapsed + position) - 2
+        if name_space - len(kind) < 9:
+            kind = ""
+        if name_space < 5:
+            elapsed = ""
+        return f"{status}{elapsed}{kind} {position} {self.name}"
 
 
 def preview(server: Server, row: Row) -> str:
@@ -51,6 +119,8 @@ class Picker:
         self.selected: Item | None = None
         self.first = True
         self.group = False
+        self.attention = False
+        self.colors: dict[str, int] | None = None
         self.peek = mode == "peek"
         self.edit = "name" if mode == "label" else ""
         self.query = ""
@@ -71,6 +141,8 @@ class Picker:
         rows = sorted(inventory.rows(self.server), key=navigate.priority)
         items = []
         for row in rows:
+            if self.attention and row.state.mark not in ("W", "D"):
+                continue
             if self.peek and row.state.phase in (Phase.UNKNOWN, Phase.SUSPENDED):
                 continue
             if self.mode == "label" and row.ref.pane != self.client.pane:
@@ -82,7 +154,7 @@ class Picker:
                 aliases = tuple(a for a in row.ref.aliases if a.session == self.selected.alias.session)
             for alias in aliases:
                 name = self.labels.name(row, alias)
-                if self.group and not self.peek and not name.startswith(self.labels.session(alias.session) + ":"):
+                if self.group and not name.startswith(self.labels.session(alias.session) + ":"):
                     name = self.labels.session(alias.session) + " " + name
                 if self.query.casefold() in (name + " " + row.state.kind.value).casefold():
                     items.append(Item(row, alias, name))
@@ -94,13 +166,13 @@ class Picker:
             self.groups = {sid: " ".join(f"{m}{values.count(m)}" for m in "WDR" if m in values)
                            for sid, values in marks.items()}
         self.items = items
+        if self.selected:
+            self.selected = next((i for i in items if i.key == self.selected.key), None)
         if self.first and items:
             self.first = False
-            self.selected = items[0]
+            self.selected = self.selected or items[0]
             if self.peek:
                 self.selected = next((i for i in items if i.row.ref.pane != self.client.pane), items[0])
-        elif self.selected:
-            self.selected = next((i for i in items if i.key == self.selected.key), None)
         self.frame = ""
         if self.peek and self.selected:
             try:
@@ -118,11 +190,13 @@ class Picker:
     def draw(self, win: curses.window) -> None:
         height, width = win.getmaxyx()
         win.erase()
+        if self.colors is None:
+            self.colors = palette()
 
         def line(y: int, text: str, style: int = 0) -> None:
             if 0 <= y < height:
                 try:
-                    win.addstr(y, 0, labels.clip(text, width - 1), style)
+                    win.addstr(y, 0, labels.ellipsize(text, width - 1), style)
                 except curses.error:
                     pass
 
@@ -130,13 +204,15 @@ class Picker:
         if self.group and self.selected and not self.peek:
             sid = self.selected.alias.session
             subtitle = self.labels.session(sid) + " " + self.groups.get(sid, "")
-        line(0, f" {subtitle}  {len(self.items)}  {self.query}", curses.A_BOLD)
+        attention = "WAIT+DONE  " if self.attention else ""
+        line(0, f" {attention}{subtitle}  {len(self.items)}  {self.query}".rstrip(), curses.A_BOLD)
         if self.help:
-            for i, text in enumerate(("j/k ↑↓  move", "/  filter     Tab  group", "v  preview    n  name",
+            for i, text in enumerate(("j/k ↑↓  move", "/  filter     Tab  group", "a  toggle WAIT + DONE",
+                                      "v  preview    n  name",
                                       "Enter  jump", "Esc/q  cancel", "?  close help")):
                 line(i + 2, " " + text)
         elif not self.items:
-            line(2, " No matching agents")
+            line(2, " No matching WAIT or DONE" if self.attention else " No matching agents")
         elif self.peek:
             if self.selected:
                 line(1, " " + self.selected.name, curses.A_REVERSE)
@@ -148,12 +224,15 @@ class Picker:
             size = max(1, height - 3)
             index = self.items.index(self.selected) if self.selected else 0
             offset = max(0, index - size + 1)
+            positions = Counter(item.position for item in self.items)
+            now = time.time()
             for y, item in enumerate(self.items[offset:offset + size], 1):
-                state = item.row.state
-                position = f"{item.alias.index}.{item.row.ref.index}"
-                age = f"{max(0, int(time.time() - state.since))}s " if width >= 60 else ""
-                text = f" {item.status:4} {age}{state.kind.value:6} {position} {item.name}"
-                line(y, text, curses.A_REVERSE if item == self.selected else 0)
+                style = self.colors.get(item.row.state.mark, 0)
+                if item == self.selected:
+                    style |= curses.A_REVERSE
+                line(y, item.line(width - 1, now, positions[item.position] > 1), style)
+            if self.selected and self.selected.detail:
+                line(height - 2, " " + self.selected.detail, curses.A_BOLD)
         footer = " j/k  Enter  ?  Esc"
         if self.mode == "side":
             footer = f" {self.prefix} {self.side} close   ? help"
@@ -201,14 +280,24 @@ class Picker:
             self.peek = False
             self.next_read = 0
         elif enter and self.selected:
-            navigate.jump(self.server, self.client, self.selected.row, self.selected.alias)
+            target = self.selected.key
+            self.refresh()
+            if not self.selected or self.selected.key != target:
+                return False
+            if not navigate.jump(self.server, self.client, self.selected.row, self.selected.alias,
+                                 attention_only=self.attention):
+                self.refresh()
+                return False
             return self.mode != "session"
         elif key in ("j", curses.KEY_DOWN, "k", curses.KEY_UP):
             self.move(1 if key in ("j", curses.KEY_DOWN) else -1)
         elif key == "?":
             self.help = True
         elif not self.peek:
-            if key == "\t":
+            if key == "a":
+                self.attention = not self.attention
+                self.next_read = 0
+            elif key == "\t":
                 self.group = not self.group
                 self.next_read = 0
             elif key == "v" and self.selected:

@@ -7,13 +7,13 @@ import re
 import sys
 from dataclasses import dataclass
 
-from .model import Event
+from .model import Event, WaitReason
 from .tmux import Server, TmuxError, inherited
 
 MAX_INPUT = 1 << 20
 MAX_TOAST = 512
 REQUEST = {"claude": Event.NOTIFY, "codex": Event.REQUEST}
-SUBTYPES = ("permission_prompt", "elicitation_dialog")
+SUBTYPES = {"permission_prompt": WaitReason.PERMISSION, "elicitation_dialog": WaitReason.QUESTION}
 STATES = {"busy": (Event.PROMPT, Event.TOOL), "done": (Event.STOP,), "clear": (Event.END,)}
 
 
@@ -24,6 +24,7 @@ class Hook:
     session: str
     turn: str
     toast: str
+    reason: WaitReason | None = None
 
 
 def invalid_constant(_: str) -> None:
@@ -48,7 +49,8 @@ def parse(argv: list[str], raw: bytes) -> Hook | None:
     if not all(isinstance(value, str) for value in (event, session, turn)):
         return None
     subtype = data.get("notification_type")
-    if "notification_type" in data and (argv or agent != "claude" or subtype not in SUBTYPES):
+    if "notification_type" in data and (argv or agent != "claude" or not isinstance(subtype, str)
+                                        or subtype not in SUBTYPES):
         return None
     if argv:
         if event not in STATES.get(argv[0], ()):
@@ -69,7 +71,7 @@ def parse(argv: list[str], raw: bytes) -> Hook | None:
     title = agent.title() + (f" [{label}]" if label else "")
     text = f"{title}: {message or 'needs your attention'}"
     safe = "".join(ch for ch in text[:MAX_TOAST] if ch.isprintable())
-    return Hook(agent, event, session, turn, f"\x1b]9;{safe}\x07")
+    return Hook(agent, event, session, turn, f"\x1b]9;{safe}\x07", SUBTYPES.get(subtype))
 
 
 def terminal() -> str | None:
@@ -115,4 +117,4 @@ def main() -> None:
     if hook.event:
         from .report import submit
 
-        submit(hook.agent, hook.event, hook.session, hook.turn)
+        submit(hook.agent, hook.event, hook.session, hook.turn, hook.reason)

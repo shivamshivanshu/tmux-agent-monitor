@@ -28,6 +28,8 @@ class LabelTest(TmuxTest):
                 self.assertIn(value, c.read(0.1).decode(errors="replace") + self.open_list(c))
         self.assertFalse((self.s.home / "BAD").exists())
         self.assertEqual(labels.clip("界" * 28, 48), "界" * 24)
+        self.assertEqual(labels.ellipsize("a\u0301界bc", 4), "a\u0301界…")
+        self.assertEqual(labels.ellipsize("a\u0301界bc", 5), "a\u0301界bc")
 
     def open_list(self, client) -> str:
         client.send(b"\x02G")

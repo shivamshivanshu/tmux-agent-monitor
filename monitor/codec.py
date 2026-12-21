@@ -6,7 +6,7 @@ import json
 import re
 from dataclasses import fields
 
-from .model import Event, Hint, Kind, PaneState, Phase
+from .model import Event, Hint, Kind, PaneState, Phase, WaitReason
 
 MAX_TOKEN = 1024
 _VERSION = "v1_"
@@ -89,15 +89,22 @@ def encode_hint(hint: Hint) -> str:
             and isinstance(hint.epoch, str) and re.fullmatch("[a-f0-9]{24}", hint.epoch)
             and isinstance(hint.event, Event)
             and (hint.event != Event.NOTIFY or hint.kind == Kind.CLAUDE)
+            and (hint.reason is None or (hint.event == Event.NOTIFY and isinstance(hint.reason, WaitReason)
+                                        and hint.reason in (WaitReason.PERMISSION, WaitReason.QUESTION)))
             and hint.event != Event.REQUEST):
         raise ValueError("invalid hint")
-    return _encode(vars(hint))
+    data = vars(hint).copy()
+    if hint.reason is None:
+        del data["reason"]
+    return _encode(data)
 
 
 def decode_hint(token: str) -> Hint | None:
     try:
         data = _decode(token)
         data["event"] = Event(data["event"])
+        if "reason" in data:
+            data["reason"] = WaitReason(data["reason"])
         hint = Hint(**data)
         return hint if encode_hint(hint) == token else None
     except (ValueError, TypeError, KeyError, binascii.Error):

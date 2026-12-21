@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from monitor import codec, inventory, reduce, render, report, scan
-from monitor.model import Event, Evidence, Hint, Identity, Kind, PaneRef, PaneState, Phase
+from monitor.model import Event, Evidence, Hint, Identity, Kind, PaneRef, PaneState, Phase, WaitReason
 from monitor.picker import Item
 from monitor.tmux import Server
 from tests.support import ROOT, TmuxTest, eventually
@@ -35,6 +35,33 @@ def sample(prior: PaneState | None, screen: Evidence, now: float,
 
 
 class Reports(unittest.TestCase):
+    def test_notification_subtypes_and_replay(self) -> None:
+        owner = replace(OWNER, kind=Kind.CLAUDE)
+        legacy = replace(PROMPT, kind=owner.kind, event=Event.NOTIFY)
+        old = {k: v for k, v in vars(legacy).items() if k != "reason"}
+        self.assertEqual(codec.decode_hint(codec._encode(old)), legacy)
+        permission = replace(legacy, reason=WaitReason.PERMISSION)
+        question = replace(permission, reason=WaitReason.QUESTION, revision=2 * 10**9)
+        self.assertEqual(codec.decode_hint(codec.encode_hint(question)), question)
+        for bad in (replace(PROMPT, reason=WaitReason.PERMISSION), replace(legacy, reason=WaitReason.APPROVAL)):
+            with self.assertRaises(ValueError):
+                codec.encode_hint(bad)
+        pending = report.merge(None, permission, question)
+        self.assertEqual(pending, question)
+        replay = replace(question, revision=24 * 10**8)
+        self.assertIsNone(report.merge(None, pending, replay))
+        state = reduce.step(None, owner, GAP, 1, False, 101, permission)
+        self.assertEqual((state.mark, state.rule), ("W", "permission"))
+        changed = reduce.step(state, owner, GAP, 2, False, 102, report.merge(state, None, question))
+        self.assertEqual((changed.mark, changed.rule, changed.since), ("W", "question", 101))
+        duplicate = report.merge(changed, None, replay)
+        self.assertEqual(duplicate.event, Event.SAMPLE)
+        repeated = reduce.step(changed, owner, GAP, 2.4, False, 102.4, duplicate)
+        self.assertEqual((repeated.rule, repeated.redraw), ("question", changed.redraw))
+        screen = Evidence(Phase.WAITING, "approval")
+        live = reduce.step(None, owner, screen, 1, False, 101, permission)
+        self.assertEqual((live.rule, live.source, live.redraw), ("approval", "screen", None))
+
     def test_codec_expiry_and_replay(self) -> None:
         token = codec.encode_hint(PROMPT)
         self.assertEqual(report.pending(token, EPOCH, OWNER, None, 1.1), PROMPT)
