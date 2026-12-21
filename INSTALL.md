@@ -137,6 +137,14 @@ removes a separate server. See [diagnostics](README.md#diagnostics-and-limits).
 Screen detection works immediately. For desktop alerts and agent events,
 follow the [optional Claude Code and Codex hook setup](README.md#optional-agent-hooks).
 
+### Optional WezTerm publisher
+
+From the plugin directory, run `bin/agent-monitor wezterm summary` in the
+intended client. Use `detail` instead of `summary` only if you also want
+individual agent states sent to that terminal. Run `bin/agent-monitor wezterm off`
+to stop. There is no installation-wide opt-in. For multiple viewers, use
+[`--client` and review the privacy limits](docs/wezterm.md).
+
 ### Uninstall
 
 To erase the private resume file's contents, run

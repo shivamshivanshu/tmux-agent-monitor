@@ -1,0 +1,406 @@
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import subprocess
+import time
+import unittest
+from contextlib import AbstractContextManager
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from monitor import codec, inventory, scan, schedule, wezterm
+from monitor.tmux import Server, TmuxError
+from tests.support import WAIT, Terminal, TmuxTest, eventually
+from monitor.model import Kind, PaneRef, PaneState, Phase, Row
+
+SERVER_ID = "0123456789abcdef01234567"
+
+
+def decode(frame: bytes) -> dict:
+    return json.loads(base64.b64decode(frame.removeprefix(wezterm.PREFIX).removesuffix(b"\a"), validate=True))
+
+
+def row(number: int, phase: Phase, since: float = 99, rule: str = "approval", unread: bool = False) -> Row:
+    ref = PaneRef(f"%{number}", (), 0, "/dev/secret", 12345, 100, 35, False, 1, label="secret")
+    state = PaneState("f" * 32, Kind.CODEX, phase, unread, since, "secret", rule, session="d" * 32)
+    return Row(ref, state)
+
+
+class FramesTest(unittest.TestCase):
+    def test_contract(self) -> None:
+        rows = [row(1, Phase.IDLE, 95, unread=True), row(2, Phase.WORKING),
+                row(3, Phase.WAITING, 100.1, "generic"), row(4, Phase.WAITING, 96.5, "secret"),
+                row(5, Phase.SUSPENDED), row(6, Phase.UNKNOWN), row(7, Phase.IDLE)]
+        actual = wezterm.frames(rows, SERVER_ID, 3, 100)
+        fixtures = Path(__file__).parents[1] / "docs" / "fixtures"
+        for mode in ("summary", "detail"):
+            self.assertTrue(actual[mode].startswith(b"\033]1337;SetUserVar=TMUX_AGENT_DESK_V1="))
+            self.assertTrue(actual[mode].endswith(b"\a"))
+            expected = json.loads((fixtures / f"wezterm-{mode}.json").read_text())
+            self.assertEqual(decode(actual[mode]), expected)
+            for secret in ("secret", "12345,", "/dev/", "f" * 32, "d" * 32):
+                self.assertNotIn(secret, json.dumps(expected))
+        just_now = decode(wezterm.frames([rows[2]], SERVER_ID, 4, 100)["summary"])
+        self.assertEqual(just_now["oldest_waiting_s"], 0)
+        self.assertIsNone(just_now["oldest_unread_s"])
+
+    def test_priority_bounds_and_fallback(self) -> None:
+        rows = [row(n, Phase.WAITING, rule="permission") for n in range(18, 0, -1)]
+
+        def build() -> dict[str, bytes]:
+            return wezterm.frames(rows, SERVER_ID, wezterm.MAX_SEQ, 2**40)
+
+        output = build()
+        self.assertLessEqual(len(output["detail"]) - len(wezterm.CLEAR), 3072)
+        detail = decode(output["detail"])
+        self.assertEqual((detail["waiting"], detail["total"], detail["omitted"]), (18, 18, 6))
+        self.assertEqual([r["id"] for r in detail["rows"]],
+                         [wezterm.digest((SERVER_ID, r.key)) for r in rows[::-1][:12]])
+        self.assertEqual(detail["oldest_waiting_s"], 2**31 - 1)
+        with patch.object(wezterm, "MAX_VALUE", 512):
+            self.assertEqual(build()["detail"], output["summary"])
+
+
+def read(client: Terminal) -> list[dict | None]:
+    return [decode(value) if value else None
+            for value in re.findall(re.escape(wezterm.PREFIX) + b"([^\a]*)\a", client.read(0.05))]
+
+
+class PublisherTest(TmuxTest):
+    def setUp(self) -> None:
+        super().setUp()
+        # Keep the worker asleep until a test explicitly installs it.
+        self.s.run("set", "-s", "@am_epoch", "a" * 24, ";", "set", "-s", "@am_backend", "poll")
+        self.server = Server.connect(self.s.socket)
+        self.client = self.s.attach()
+
+    def opt(self, mode: str, client: Terminal | None = None) -> str:
+        return wezterm.configure(self.server, mode, (client or self.client).name)
+
+    def fire(self, period: int = 0) -> None:
+        server = Server.connect(self.s.socket)
+        with server.writer():
+            wezterm.publish(server, period)
+
+    def scan(self, budget: float = 1) -> scan.ScanStats:
+        with self.server.writer():
+            return scan.reconcile(self.server, "manual", budget)
+
+    def test_partial_stale_prefix_and_recovery(self) -> None:
+        self.s.run("split-window", "-d", "sleep 600")
+        self.s.agent("codex", WAIT)
+        self.assertEqual(self.scan(0).deferred, 1)
+        self.assertEqual(self.opt("summary"), "summary queued")
+        self.assertEqual(read(self.client), [])
+        self.scan()
+        self.fire()
+        self.assertEqual(read(self.client)[0]["waiting"], 1)
+        self.s.run("set", "-pt", "%0", "@am_record", "broken")
+        with patch.object(inventory, "read", return_value=[]):
+            stats = self.scan(0)
+        self.assertEqual((stats.deferred, stats.stale), (1, 1))
+        self.assertEqual(self.scan().stale, 0)
+        self.assertEqual(self.s.run("show", "-sqv", "@am_scan_clean"), "0")
+        self.assertEqual(self.opt("detail"), "detail queued")
+        self.assertEqual(read(self.client), [])
+        self.scan()
+        self.fire()
+        self.assertEqual(read(self.client)[0]["rows"][0]["phase"], "waiting")
+
+    def test_interrupted_batch_and_bad_records(self) -> None:
+        self.scan()
+        self.s.agent("codex", WAIT)
+        with patch.object(Server, "publish", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            self.scan()
+        self.assertEqual(self.s.run("show", "-pqv", "@am_mark"), "W")
+        self.assertEqual(self.opt("detail"), "detail queued")
+        self.assertEqual(read(self.client), [])
+        self.scan()
+        self.fire()
+        self.assertEqual(read(self.client)[0]["waiting"], 1)
+        self.s.run("set", "-p", "@am_record", "broken")
+        self.assertEqual(self.opt("summary"), "summary queued")
+        self.assertEqual(read(self.client), [None])
+        state = row(0, Phase.IDLE, unread=True).state
+        self.s.run("set", "-p", "@am_record", codec.encode(state))
+        self.fire()
+        self.assertEqual(read(self.client), [])
+        self.s.run("set", "-p", "@am_mark", "D")
+        self.fire()
+        self.assertEqual(read(self.client)[0]["unread"], 1)
+        self.assertEqual(self.opt("detail"), "detail")
+        self.assertEqual(read(self.client)[0]["unread"], 1)
+        self.assertEqual(self.s.run("show", "-pqv", "@am_record"), codec.encode(state))
+
+    def test_malformed_flag_and_rearm(self) -> None:
+        self.s.run("set", "-s", "@am_wezterm_enabled", "1:\ny", ";", "set", "-s", "@am_wezterm", "broken")
+        with patch.object(wezterm, "publish", side_effect=AssertionError):
+            schedule.fire(self.server, "manual", "")
+        self.assertTrue(self.s.run("show", "-sqv", "@am_periodic"))
+        self.assertTrue(self.s.run("show", "-sqv", "@am_last_scan"))
+        with self.assertRaises(TmuxError):
+            self.opt("detail")
+        self.assertEqual(read(self.client), [])
+
+    def test_reservation_and_worker_restart(self) -> None:
+        other = self.s.attach()
+        self.scan()
+        self.opt("detail")
+        self.opt("summary", other)
+        first, second = read(self.client)
+        self.assertEqual(read(other)[0]["seq"], second["seq"])
+        self.assertNotEqual(first["server"], self.server.epoch)
+        self.assertEqual(first["server"], second["server"])
+        with patch.object(Server, "publish", return_value=None):
+            self.fire(1)
+        self.assertEqual(read(self.client) + read(other), [])
+        original = wezterm.deliver
+
+        def interrupt(server: Server, feed: wezterm.Feed, entry: wezterm.Attachment, frame: bytes) -> int:
+            if entry.tty == other.name:
+                raise StopIteration
+            return original(server, feed, entry, frame)
+
+        with patch.object(wezterm, "deliver", interrupt), self.assertRaises(StopIteration):
+            self.fire(1)
+        seq = read(self.client)[0]["seq"]
+        self.fire()
+        self.assertGreater(read(other)[0]["seq"], seq)
+        self.assertGreater(read(self.client)[0]["seq"], seq)
+        self.opt("off")
+        self.opt("off", other)
+        self.opt("detail")
+        clear, later = read(self.client)
+        self.assertIsNone(clear)
+        self.assertGreater(later["seq"], seq)
+        self.assertEqual(later["server"], first["server"])
+        with self.server.writer():
+            wezterm.save(self.server, replace(wezterm.load(self.server), seq=wezterm.MAX_SEQ))
+        self.fire(1)
+        rotated, = read(self.client)
+        self.assertNotEqual(rotated["server"], first["server"])
+        self.assertEqual(rotated["seq"], 1)
+
+    def test_offset_heartbeat_jitter_and_unsettled_tick(self) -> None:
+        self.scan()
+        for backend in ("monitor", "poll"):
+            interval = schedule.interval(backend)
+            period = 10 // interval
+            with patch.object(wezterm, "time", wraps=time) as clock:
+                clock.time.return_value = 101.1
+                self.opt("summary")
+                first, = read(self.client)
+                self.opt("summary")
+                self.fire()
+                for tick in range(1, period):
+                    clock.time.return_value = 100 + interval * tick
+                    self.fire(period)
+                self.assertEqual(read(self.client), [])
+                clock.time.return_value = 109.8
+                self.fire(period)
+                self.assertEqual(read(self.client)[0]["seq"], first["seq"] + 1)
+                self.s.run("set", "-s", "@am_scan_clean", "0")
+                for tick in range(period):
+                    clock.time.return_value += interval
+                    self.fire(period)
+                self.assertEqual(read(self.client), [])
+                self.scan()
+                self.fire()
+                self.fire()
+                self.assertEqual(len(read(self.client)), 1)
+                self.opt("off")
+                self.assertEqual(read(self.client), [None])
+
+    def reattach(self, tty: str, slave: int) -> None:
+        self.s.run("detach-client", "-t", tty)
+        self.client.proc.wait(timeout=3)
+        self.client.proc = subprocess.Popen([*self.s.cmd, "attach"], env=self.s.env,
+                                            stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+        eventually(lambda: self.s.run("list-clients", "-F", "#{client_name}") == tty)
+
+    def test_client_replaced_while_waiting_for_writer(self) -> None:
+        self.scan()
+        tty = self.client.name
+        slave = os.open(tty, os.O_RDWR | os.O_NOCTTY)
+        self.addCleanup(os.close, slave)
+        writer = self.server.writer()
+
+        def replacing_writer() -> AbstractContextManager[int]:
+            self.reattach(tty, slave)
+            return writer
+
+        with patch.object(Server, "writer", side_effect=replacing_writer), self.assertRaises(TmuxError):
+            self.opt("detail")
+        self.assertEqual(read(self.client), [])
+        self.assertFalse(wezterm.load(self.server).clients)
+
+    def test_only_blocked_recipient_retries_on_next_scan(self) -> None:
+        self.scan()
+        other = self.s.attach()
+        self.opt("summary")
+        read(self.client)
+        write = os.write
+
+        def blocked(fd: int, data: bytes) -> int:
+            if os.ttyname(fd) == other.name:
+                raise BlockingIOError
+            return write(fd, data)
+
+        with patch.object(os, "write", blocked):
+            self.assertEqual(self.opt("detail", other), "detail queued")
+        self.assertEqual(len(read(self.client)), 1)
+        self.assertEqual(read(other), [])
+        self.assertEqual(self.opt("detail", other), "detail queued")
+        self.scan()
+        self.fire()
+        self.assertEqual(read(self.client), [])
+        self.assertIn("rows", read(other)[0])
+        self.assertEqual(self.opt("detail", other), "detail")
+
+    def test_interrupted_write_does_not_reuse_consent(self) -> None:
+        self.scan()
+        write = os.write
+        for clear in (False, True):
+            self.opt("detail")
+            read(self.client)
+
+            def interrupt(fd: int, data: bytes) -> int:
+                write(fd, data[:6])
+                raise StopIteration
+
+            with patch.object(os, "write", interrupt), self.assertRaises(StopIteration):
+                if clear:
+                    self.opt("off")
+                else:
+                    self.fire(1)
+            self.assertIn(wezterm.PREFIX[:6], self.client.read())
+            self.fire(1)
+            self.opt("off")
+            self.assertNotIn(wezterm.PREFIX[:6], self.client.read())
+            self.assertFalse(wezterm.load(self.server).clients)
+
+    def test_replacement_after_open_and_same_tty_reattach(self) -> None:
+        self.scan()
+        self.opt("detail")
+        self.assertEqual(len(read(self.client)), 1)
+        opened = []
+        real_open = os.open
+        tty = self.client.name
+
+        def detach(path: str, flags: int, *args: int) -> int:
+            fd = real_open(path, flags, *args)
+            if path == tty:
+                opened.append(fd)
+                self.reattach(tty, slave)
+            return fd
+
+        slave = os.open(tty, os.O_RDWR | os.O_NOCTTY)
+        self.addCleanup(os.close, slave)
+        with patch.object(os, "open", detach), patch.object(os, "write", side_effect=AssertionError):
+            self.fire(1)
+        fd, = opened
+        with self.assertRaises(OSError):
+            os.fstat(fd)
+        self.fire(1)
+        self.assertEqual(read(self.client), [])
+        self.assertFalse(wezterm.load(self.server).clients)
+
+    def test_loss_and_revocation(self) -> None:
+        self.scan()
+        other = self.s.attach()
+        self.opt("detail")
+        self.opt("summary", other)
+        read(self.client)
+        read(other)
+        original = os.write
+
+        def short(fd: int, data: bytes) -> int:
+            return original(fd, data[:6] if os.ttyname(fd) == self.client.name else data)
+
+        with patch.object(os, "write", short):
+            self.fire(1)
+        self.assertIn(wezterm.PREFIX[:6], self.client.read())
+        self.assertEqual(len(read(other)), 1)
+        self.fire(1)
+        self.assertEqual(self.opt("off"), "off")
+        self.assertNotIn(wezterm.PREFIX[:6], self.client.read())
+        self.opt("detail")
+        self.assertEqual(len(read(self.client)), 1)
+        with patch.object(os, "write", side_effect=BlockingIOError):
+            self.assertEqual(self.opt("off"), "off")
+        self.assertEqual([c.tty for c in wezterm.load(self.server).clients], [other.name])
+        self.opt("detail")
+        with patch.object(os, "write", short), self.assertRaises(TmuxError):
+            self.opt("summary")
+        self.assertEqual([c.tty for c in wezterm.load(self.server).clients], [other.name])
+
+    def test_control_refused(self) -> None:
+        with subprocess.Popen([*self.s.cmd, "-C", "attach"], env=self.s.env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as control:
+            try:
+                def name() -> str:
+                    return self.s.run("list-clients", "-f", "#{client_control_mode}", "-F", "#{client_name}")
+
+                eventually(name)
+                with self.assertRaises(TmuxError):
+                    wezterm.configure(self.server, "summary", name())
+            finally:
+                control.terminate()
+                control.communicate(timeout=3)
+        self.assertEqual(read(self.client), [])
+
+    def test_installed_cli_hidden_wait_navigation_reload_disable(self) -> None:
+        self.s.run("new-window", "-d", "sleep 600")
+        self.s.agent("codex", WAIT, "%1")
+        other = self.s.attach()
+        self.s.cli("install")
+        eventual_mark = lambda: self.s.run("show", "-pqv", "-t", "%1", "@am_mark") == "W"
+        eventually(eventual_mark)
+        self.assertEqual(read(self.client) + read(other), [])
+        self.assertEqual(self.s.cli("wezterm", "summary", "--client", self.client.name), "summary")
+        self.assertEqual(read(self.client)[0]["waiting"], 1)
+        self.assertEqual(read(other), [])
+        self.assertEqual(self.s.cli("wezterm", "detail", "--client", other.name), "detail")
+        summary, = read(self.client)
+        detail, = read(other)
+        self.assertNotIn("rows", summary)
+        self.assertEqual(detail["rows"][0]["phase"], "waiting")
+        self.assertEqual(summary, {k: detail[k] for k in summary})
+        self.s.run("new-window", "i=0; while [ $i -lt 500 ]; do printf 'busy %080d\\n' $i; "
+                   "i=$((i+1)); sleep 0.01; done; sleep 600")
+        eventually(lambda: "busy" in self.s.run("capture-pane", "-p"))
+        self.server = Server.connect(self.s.socket)
+        self.fire(1)
+        self.assertEqual(read(other)[0]["waiting"], 1)
+        self.assertEqual(read(self.client)[0]["waiting"], 1)
+        self.s.cli("install")
+        self.assertEqual(read(self.client), [None])
+        self.assertEqual(read(other), [None])
+        eventually(lambda: self.s.run("show", "-sqv", "@am_scan_clean") == "1")
+        self.s.cli("wezterm", "detail", "--client", other.name)
+        self.s.cli("disable")
+        self.assertIsNone(read(other)[-1])
+        self.assertEqual(read(self.client), [])
+        self.assertNotRegex(self.s.run("show", "-s"), "@am_(wezterm|scan_clean)")
+
+    def test_disabled_metadata_only_event_needs_no_summary_call(self) -> None:
+        self.scan()
+        self.s.run("set", "-p", "@am_label", "stale")
+        with self.server.writer(), patch.object(Server, "publish", autospec=True) as commit:
+            scan.reconcile(self.server, "event")
+            commit.assert_called_once_with(self.server)
+        self.assertEqual(self.s.run("show", "-sqv", "@am_scan_clean"), "1")
+        self.assertFalse(self.s.run("show", "-pqv", "@am_label"))
+
+    def test_recovered_worker_consumes_periodic_heartbeat(self) -> None:
+        self.scan()
+        self.opt("summary")
+        first, = read(self.client)
+        self.s.run("set", "-s", "@am_backend", "monitor", ";", "set", "-s", "@am_queued", "periodic")
+        with patch.object(schedule, "arm"), patch.object(schedule, "watch"):
+            schedule.fire(self.server, "bootstrap", "")
+        self.assertEqual(read(self.client)[0]["seq"], first["seq"] + 1)

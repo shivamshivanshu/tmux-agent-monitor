@@ -22,6 +22,9 @@ def arguments() -> argparse.Namespace:
     panel = commands.add_parser("panel")
     panel.add_argument("session", type=int)
     panel.add_argument("nonce")
+    feed = commands.add_parser("wezterm")
+    feed.add_argument("mode", choices=["summary", "detail", "off"])
+    feed.add_argument("--client")
     scan = commands.add_parser("scan")
     scan.add_argument("trigger", nargs="?", default="manual", help=argparse.SUPPRESS,
                       choices=["manual", "bootstrap", "periodic", "follow", "event"])
@@ -119,6 +122,9 @@ def main() -> int:
         elif args.command == "scan":
             from .schedule import fire
             fire(server, args.trigger, args.ticket)
+        elif args.command == "wezterm":
+            from .wezterm import configure
+            print(configure(server, args.mode, args.client))
         elif args.command in ("list", "explain"):
             report(server, args)
         else:

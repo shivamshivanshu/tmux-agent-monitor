@@ -227,6 +227,15 @@ corresponding user registrations, restart the agents and verify their hooks.
 Disable the old registration before switching between plugins. Disabling the
 tmux monitor alone leaves the agent hooks and their toasts active.
 
+## Optional WezTerm feed
+
+Run `bin/agent-monitor wezterm summary` inside tmux to send server counts
+to this client terminal. Each attachment starts off. Use `wezterm detail`
+to include up to 12 anonymous agent rows, or `wezterm off` to revoke.
+This publishes a user variable for a separate display. It does not install
+a GUI, acknowledge unread agents or emit notifications. See the
+[wire format, privacy and delivery limits](docs/wezterm.md).
+
 ## Diagnostics and limits
 
 From the plugin directory, `bin/agent-monitor doctor` checks live bindings,

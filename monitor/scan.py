@@ -93,6 +93,10 @@ def updates(ref: PaneRef, state: PaneState | None, ignored: bool) -> list[str]:
     return changes
 
 
+def counts(marks: dict[str, str]) -> list[str]:
+    return [str(sum(m == mark for m in marks.values())) for mark in "WRD"]
+
+
 def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary: set[str] | None = None) -> ScanStats:
     start = time.monotonic()
     wall = time.time()
@@ -101,7 +105,8 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
     if temporary:
         clients = [c for c in clients if f"{c.key}:{c.target}" not in temporary]
     marks = {ref.pane: ref.mark for ref in refs}
-    cursor, *totals = meta.split(":")
+    cursor, *totals, prior_clean = meta.split(":")
+    clean = not cursor or prior_clean == "1"
     prior = {ref.pane: codec.decode(ref.record) for ref in refs}
     if cursor:
         remaining = set(cursor.split(","))
@@ -129,6 +134,7 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
         commands = updates(ref, state, isinstance(owner, Absent))
         if commands:
             changes.append((ref, owner, commands))
+            marks[ref.pane] = state.mark if state else ""
 
     if changes:
         # Submissions share only this final compare-and-consume section.
@@ -143,11 +149,21 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
                     stats.stale += 1
                     continue
                 batch.extend([*server.pane_write(ref, commands), ";"])
+            # Invalidate the prior snapshot before the first pane mutation, even if interrupted.
+            if prior_clean == "1":
+                batch[:0] = ["if-shell", "-F", server.guard, "set -s @am_scan_clean 0", ";"]
+                prior_clean = "0"
             # if-shell can succeed without running its guarded writes.
             status = ("list-panes", "-a", "-F", "#{pane_id} #{?#{@am_inbox},1,0} " + inventory.field("@am_mark"))
+            commit = ()
+            # Metadata-only events have no summary call. Commit after the pane status in this batch.
+            if clean and not stats.stale and not full_scan and cursor == next_cursor and counts(marks) == totals:
+                commit = (";", "if-shell", "-F", server.guard, "set -s @am_scan_clean 1")
+                prior_clean = "1"
             try:
-                published = server.call(*batch, *status)
+                published = server.call(*batch, *status, *commit)
             except TmuxError:
+                prior_clean = None
                 stats.stale += 1
                 published = server.call(*status)
         marks = {}
@@ -159,11 +175,13 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
     summary = []
     if cursor != next_cursor:
         summary.append(f"set -s @am_cursor {next_cursor}" if next_cursor else "set -su @am_cursor")
-    for mark, old in zip("WRD", totals):
-        count = str(sum(m == mark for m in marks.values()))
+    for mark, old, count in zip("WRD", totals, counts(marks)):
         if count != old:
             summary.append(f"set -s @am_{mark} {count}")
     if full_scan:
         summary.append(f"set -s @am_last_scan {int(time.time())}")
+    settled = str(int(clean and not stats.stale))
+    if prior_clean != settled:
+        summary.append(f"set -s @am_scan_clean {settled}")
     server.publish(*summary)
     return stats

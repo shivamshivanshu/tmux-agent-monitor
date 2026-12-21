@@ -116,9 +116,10 @@ def fire(server: Server, trigger: str, ticket: str) -> None:
         drain = (";", "if-shell", "-F", server.guard, "set -su @am_queued") if trigger in ("bootstrap", "wake") else ()
         state, *sessions = server.call(
             "display", "-p", "#{@am_backend}:#{@am_periodic}:#{@am_follow}:#{@am_last_scan}:"
-            "#{@am_session_side}:#{@agent-monitor-diagnostics}:#{@am_queued}", *drain, ";", *SESSIONS
+            "#{@am_session_side}:#{@agent-monitor-diagnostics}:#{@am_queued}:#{==:#{@am_wezterm_enabled},1}",
+            *drain, ";", *SESSIONS
         ).splitlines()
-        backend, periodic, follow, last, session_side, diagnostics, queued = state.split(":")
+        backend, periodic, follow, last, session_side, diagnostics, queued, wezterm = state.split(":")
         if trigger == "wake":
             if not queued and not expired(periodic):
                 return
@@ -129,7 +130,8 @@ def fire(server: Server, trigger: str, ticket: str) -> None:
         if trigger == "follow" or (follow and expired(follow)):
             server.publish("set -su @am_follow")
             follow = ""
-        if trigger == "periodic" or queued == "periodic" or expired(periodic) or (not last and trigger == "manual"):
+        tick = trigger == "periodic" or queued == "periodic" or expired(periodic)
+        if tick or (not last and trigger == "manual"):
             if trigger != "bootstrap":
                 trigger = "periodic"
             arm(server, "periodic", interval(backend))
@@ -147,6 +149,9 @@ def fire(server: Server, trigger: str, ticket: str) -> None:
         again = stats.pending or stats.deferred or stats.stale or trigger == "bootstrap"
         if again and not follow:
             arm(server, "follow", 1)
+        if wezterm == "1":
+            from .wezterm import publish
+            publish(server, 10 // interval(backend) if tick else 0)
         if diagnostics == "on":
             counters = dict(scans=1, captures=stats.captures, candidates=stats.candidates,
                             stale=stats.stale, failures=stats.failures, deferred=stats.deferred,

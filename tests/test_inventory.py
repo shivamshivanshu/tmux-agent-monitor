@@ -13,10 +13,10 @@ class InventoryTest(TmuxTest):
         self.s.run("set", "-s", "@am_cursor", "%1,%0", ";", "set", "-s", "@am_R", "1",
                    ";", "set", "-pt", "%0", "@am_record", "x\nscan injected")
         server = Server.connect(self.s.socket)
-        self.assertEqual(scan_inputs(server), (read(server), "%1,%0::1:", []))
+        self.assertEqual(scan_inputs(server), (read(server), "%1,%0::1::0", []))
         self.s.attach()
         self.s.attach()
-        self.assertEqual(scan_inputs(server), (read(server), "%1,%0::1:", clients(server)))
+        self.assertEqual(scan_inputs(server), (read(server), "%1,%0::1::0", clients(server)))
         self.s.run("set", "-pt", "%0", "@am_inbox", "new")
         current, = read(server)
         fresh, = read(server, verify=True)

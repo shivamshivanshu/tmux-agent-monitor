@@ -126,6 +126,9 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
         sidebar.cleanup(server, reload and session_side)
     if data.get("resurrect"):
         resurrect.apply(server, data["resurrect"], undo=True)
+    if had_epoch:
+        from .wezterm import clear
+        clear(server)
     epoch = server.epoch or data.get("epoch", "")
     commands = ["set -su @am_epoch"]
     if re.fullmatch("[a-f0-9]{24}", epoch):
@@ -168,6 +171,7 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
     if not reload:
         owned.add("@am_resumed")
     options = (line.partition(" ")[0] for line in server.call("show", "-s").splitlines())
+    owned.update(("@am_scan_clean", "@am_wezterm", "@am_wezterm_enabled"))
     names = [name for name in options if name in owned or re.fullmatch(r"@am_(origin|picker)_\d+_\d+", name)]
     if names:
         server.publish(*(f"set -su {name}" for name in names))
