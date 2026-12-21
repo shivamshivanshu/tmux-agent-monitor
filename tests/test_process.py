@@ -44,6 +44,20 @@ class ProcessTest(TestCase):
         tool = Process(3, 2, 3, tty, 3, "S", "300", "tool")
         self.assertEqual(owner, identify(ref, {1: replace(shell, foreground=3), 2: agent, 3: tool}))
 
+    def test_macos_framework_python_scripts(self) -> None:
+        ref = PaneRef("%0", (), 0, "/dev/ttys003", 10, 80, 24, False, 0)
+        prefix = b"10 1 10 10 ttys003 S+ Mon Dec 21 21:00:00 2026 Python "
+        exe = b"/Library/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Contents/MacOS/Python "
+        with patch.object(sys, "platform", "darwin"), patch("monitor.process.subprocess.run") as ps:
+            for script, expected in [(b"claude.js", Kind.CLAUDE), (b"codex", Kind.CODEX)]:
+                ps.return_value.stdout = prefix + exe + b"/tmp/scratch/" + script + b" /tmp/frame\n"
+                owner = identify(ref, snapshot([ref]))
+                self.assertIsInstance(owner, Identity)
+                self.assertEqual(owner.kind, expected)
+            for args in (b"-c claude", b"other.py codex", b"claude -p", b"codex exec"):
+                ps.return_value.stdout = prefix + exe + args + b"\n"
+                self.assertIsInstance(identify(ref, snapshot([ref])), Absent)
+
     def test_candidates_keep_ancestors_on_the_same_tty(self) -> None:
         tty = "null" if sys.platform == "darwin" else str(os.stat("/dev/null").st_rdev)
         ref = PaneRef("%0", (), 0, "/dev/null", 1, 80, 24, False, 0)
@@ -65,4 +79,7 @@ class LiveProcessTest(TmuxTest):
     def test_interpreter_position(self) -> None:
         self.s.agent("claude.js", "ready")
         panes = read(Server.connect(self.s.socket))
-        self.assertEqual(identify(panes[0], snapshot(panes)).kind, Kind.CLAUDE)
+        processes = snapshot(panes)
+        owner = identify(panes[0], processes)
+        self.assertIsInstance(owner, Identity, processes.get(panes[0].root))
+        self.assertEqual(owner.kind, Kind.CLAUDE)

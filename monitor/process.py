@@ -61,7 +61,7 @@ def recognize(proc: Process, args: list[str]) -> Process:
         return proc
     name = os.path.basename(proc.name)
     evidence = "native"
-    if INTERPRETER.fullmatch(name):
+    if INTERPRETER.fullmatch(name) or (sys.platform == "darwin" and name == "Python"):
         if len(args) < 2 or args[1].startswith("-"):
             return proc
         name = os.path.basename(args[1]).removesuffix(".js")
