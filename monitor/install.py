@@ -109,11 +109,11 @@ def owned_hooks(server: Server, slots: dict[str, list[str]], epoch: str) -> list
     return hooks
 
 
-def unhook(server: Server, data: dict) -> None:
+def unhook(server: Server, data: dict, sessions: list[str]) -> None:
     for scope, name in owned_hooks(server, data.get("hooks", {}), data["epoch"]):
         server.publish(shlex.join(["set-hook", scope + "u", name]))
-    expected = schedule.dispatch(replace(server, epoch=data["epoch"]), True)
-    for line in server.call(*schedule.SESSIONS).splitlines():
+    expected = data.get("watch") or schedule.dispatch(replace(server, epoch=data["epoch"]), True)
+    for line in sessions:
         sid, _, command = line.partition(" ")
         if command == expected:
             server.publish(f"set-hook -u -t '{sid}' -B @am_watch", f"set -u -t '{sid}' @am_watch")
@@ -137,8 +137,9 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
     server = replace(server, epoch="")
     if not server.current():
         raise TmuxError("server changed during cleanup")
+    sessions = server.call(*schedule.SESSIONS).splitlines()
     if data:
-        unhook(server, data)
+        unhook(server, data, sessions)
         bound = bindings(server)
         for key, fingerprint in data["keys"].items():
             current = bound.get(key)
@@ -152,8 +153,8 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
                 put_format(server, name, value.removeprefix(render.summary()))
             elif name != "status-right" and value.endswith(render.strip()):
                 put_format(server, name, value.removesuffix(render.strip()))
-    # TPM installs before tmux creates the first pane on a cold start.
-    for ref in inventory.read(server) if had_epoch or not reload else ():
+    # TPM can load before the first pane, and persistent servers can lose the last one.
+    for ref in inventory.read(server) if sessions and (had_epoch or not reload) else ():
         if not reload:
             server.publish(*(f"set -pu -t {ref.pane} @am_{key}"
                              for key in ("record", "mark", "ignore", "label", "inbox", "chat_revision", "launch")))
@@ -216,6 +217,7 @@ def install(original: Server) -> None:
                     index += 1
                 hooks[scope].append(f"{event}[{index}]")
         data = dict(epoch=server.epoch, hooks=hooks, session_side=session_side, keys=dict.fromkeys(keys, ""),
+                    watch=schedule.dispatch(server, True),
                     formats={k: [before[k], v] for k, v in formats.items()}, warnings=warnings)
         if setting(original, "resurrect", "off") == "on":
             data["resurrect"] = resurrect.registration(original)
@@ -250,12 +252,12 @@ def install(original: Server) -> None:
 def monitor_issues(server: Server, sessions: list[str]) -> list[str]:
     expected = schedule.dispatch(server, True)
     issues = []
-    for sid in sessions:
+    for line in sessions:
+        sid, _, command = line.partition(" ")
+        if command and command != expected:
+            issues.append(f"conflicting @am_watch on {sid}, resolve the conflict before reloading the monitor")
+            continue
         try:
-            command = server.call("show", "-qv", "-t", sid, "@am_watch")
-            if command and command != expected:
-                issues.append(f"conflicting @am_watch on {sid}, resolve the conflict before reloading the monitor")
-                continue
             registrations = server.call("show-hooks", "-B", "-t", sid).splitlines()
             hooks = server.call("show-hooks", "-t", sid).splitlines()
             if (command == expected and schedule.WATCH in registrations
@@ -285,7 +287,7 @@ def doctor(server: Server) -> str:
     if keys != len(expected) or hooks != expected_hooks:
         lines.append("missing bindings or hooks, check for conflicts and reload the monitor")
     if backend == "monitor":
-        sessions = server.call("list-sessions", "-F", "#{session_id}").splitlines()
+        sessions = server.call(*schedule.SESSIONS).splitlines()
         issues = monitor_issues(server, sessions)
         lines.append(f"{len(sessions) - len(issues)}/{len(sessions)} session monitors")
         lines.extend(issues)

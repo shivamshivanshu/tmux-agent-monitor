@@ -29,6 +29,15 @@ class LifecycleTest(TmuxTest):
                     ("show-hooks", "-gw"), ("list-keys",)):
             self.assertNotIn("@am_", self.s.run(*cmd))
 
+    def test_disable_on_empty_persistent_server(self) -> None:
+        self.s.run("set", "-s", "exit-empty", "off", ";", "set", "-g", "@agent-monitor-side-mode", "session")
+        self.s.cli("install")
+        eventually(lambda: self.s.run("show", "-sqv", "@am_last_scan"))
+        self.s.run("kill-session")
+        self.s.cli("disable")
+        self.assertNotIn("@am_", self.s.run("show", "-s"))
+        self.assertNotIn("am-", self.s.run("show-hooks", "-g"))
+
     def test_epoch_and_two_sockets(self) -> None:
         self.s.agent("codex", WORK)
         self.s.run("run-shell", str(ROOT / "agent-monitor.tmux"))

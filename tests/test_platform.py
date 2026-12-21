@@ -5,15 +5,18 @@ import subprocess
 import tempfile
 from unittest.mock import patch
 
-from monitor import probe, schedule
+from monitor import install, probe, schedule
 from monitor.tmux import Server, TmuxError
 from tests.support import CLI, TmuxTest, eventually
 
 
 class PlatformTest(TmuxTest):
-    def test_versions_and_monitor_capability(self) -> None:
+    def supports_monitors(self) -> bool:
         generation = self.s.run("display", "-p", "#{pane_output_generation}")
-        supported = generation.isdigit() and "-B" in self.s.run("list-commands", "set-hook")
+        return generation.isdigit() and "-B" in self.s.run("list-commands", "set-hook")
+
+    def test_versions_and_monitor_capability(self) -> None:
+        supported = self.supports_monitors()
         self.s.cli("install")
         self.assertEqual(self.s.run("show", "-sv", "@am_backend"), "monitor" if supported else "poll")
 
@@ -34,13 +37,12 @@ class PlatformTest(TmuxTest):
             self.assertIn("omit -S", invalid.stderr)
 
     def test_probe_rejects_a_wakeup_without_reconciliation(self) -> None:
-        generation = self.s.run("display", "-p", "#{pane_output_generation}")
-        if not generation.isdigit() or "-B" not in self.s.run("list-commands", "set-hook"):
+        if not self.supports_monitors():
             self.s.run("set", "-s", "@am_backend", "poll", ";", "set", "-s", "@am_last_scan", "1",
                        ";", "set", "-s", "@am_periodic", "first",
                        ";", "run-shell", "-bC", "-d", "0.5", "set -s @am_periodic second")
             with patch.object(probe.install, "install"), self.assertRaisesRegex(TmuxError, "polling recovery"):
-                probe.check_backend(Server.connect(self.s.socket), "$0", "%0")
+                probe.check_backend(Server.connect(self.s.socket), "%0")
             self.assertEqual("second", self.s.run("show", "-sv", "@am_periodic"))
             return
 
@@ -53,6 +55,30 @@ class PlatformTest(TmuxTest):
 
         with patch.object(schedule, "dispatch", broken), self.assertRaisesRegex(TmuxError, "output monitor delivery"):
             probe.probe()
+
+    def test_probe_requires_real_output(self) -> None:
+        if not self.supports_monitors():
+            return
+        self.s.run("respawn-pane", "-k", "stty -echo; printf ready; while read word; do :; done")
+        with self.assertRaisesRegex(TmuxError, "output monitor delivery"):
+            probe.exercise(Server.connect(self.s.socket))
+
+    def test_reload_from_another_checkout_replaces_the_old_watcher(self) -> None:
+        if not self.supports_monitors():
+            return
+        with patch.object(schedule, "CLI", str(CLI.parent) + "/./agent-monitor"):
+            install.install(Server.connect(self.s.socket))
+        self.s.cli("install")
+        self.assertIn("1/1 session monitors", self.s.cli("doctor"))
+
+    def test_doctor_reports_inherited_watcher_conflict(self) -> None:
+        if not self.supports_monitors():
+            return
+        self.s.run("set-hook", "-g", "-B", schedule.WATCH, "display custom")
+        self.s.cli("install")
+        self.assertIn("conflicting @am_watch on $0", self.s.cli("doctor"))
+        self.s.cli("disable")
+        self.assertEqual("display custom", self.s.run("show", "-gv", "@am_watch"))
 
     def test_doctor_reports_missing_bindings_and_hooks_without_repairing(self) -> None:
         self.s.cli("install")
