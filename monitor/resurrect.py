@@ -73,7 +73,7 @@ def apply(server: Server, entry: Registration, *, undo: bool = False) -> None:
             server.publish(shlex.join(["bind-key", "-T", "prefix", name, "run-shell", key[after]]))
 
 
-def diagnose(server: Server, entry: Registration | None) -> list[str]:
+def diagnose(server: Server, entry: Registration | None, mode: str) -> list[str]:
     if not entry or not supported(Path(entry["path"][0])) or entry["path"][1] != str(WRAPPER):
         return ["save protection unavailable, check the wrapper and load tmux-resurrect before the monitor"]
     lines = []
@@ -83,7 +83,7 @@ def diagnose(server: Server, entry: Registration | None) -> list[str]:
         lines.append("prefix C-s bypasses save protection, check the manual save binding")
     if not lines:
         lines.append("save protection active for prefix C-s and continuum")
-    if resume.mode(server) == "auto":
+    if mode == "auto":
         from .restore import compatible, compatible_options
         if "restore" not in entry or not compatible(Path(entry["restore"][0])):
             lines.append("automatic restore unavailable, check tmux-resurrect version and reload")
@@ -139,8 +139,7 @@ def panels(server: Server) -> list[tuple[sidebar.Launch, sidebar.Window]]:
             raise TmuxError("unverified panel")
         source = sidebar.window(server, side.pane, side)
         command = shlex.split(server.call("display", "-pt", side.pane, "#{pane_start_command}"))
-        expected = [schedule.CLI, "--server", str(server.pid), "--epoch", side.epoch,
-                    "panel", session[1:], side.nonce]
+        expected = sidebar.panel_command(server, session, side.nonce)
         if (not source or not source.isolated or source.session != session or command != expected
                 or source.geometry.count("%") < 2):
             raise TmuxError("unsafe panel")

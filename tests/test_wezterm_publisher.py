@@ -48,6 +48,13 @@ class FramesTest(unittest.TestCase):
         self.assertEqual(just_now["oldest_waiting_s"], 0)
         self.assertIsNone(just_now["oldest_unread_s"])
 
+    def test_summary_skips_detail_sorting(self) -> None:
+        rows = [row(1, Phase.WAITING)]
+        summary = wezterm.frames(rows, SERVER_ID, 1, 100)["summary"]
+        with patch.object(wezterm.navigate, "priority", side_effect=AssertionError):
+            actual = wezterm.frames(rows, SERVER_ID, 1, 100, include_detail=False)
+        self.assertEqual(actual, {"summary": summary})
+
     def test_priority_bounds_and_fallback(self) -> None:
         rows = [row(n, Phase.WAITING, rule="permission") for n in range(18, 0, -1)]
 

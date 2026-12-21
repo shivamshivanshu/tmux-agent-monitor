@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import subprocess
@@ -8,6 +7,7 @@ import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .codec import digest_id
 from .model import Absent, Identity, Kind, PaneRef, Unknown
 
 NAMES = {kind.value: kind for kind in Kind}
@@ -151,7 +151,7 @@ def snapshot(refs: list[PaneRef]) -> dict[int, Process]:
 
 
 def root_key(proc: Process) -> str:
-    return hashlib.sha256(f"{proc.tty}:{proc.pid}:{proc.start}".encode()).hexdigest()[:32]
+    return digest_id(f"{proc.tty}:{proc.pid}:{proc.start}")
 
 
 def identify(ref: PaneRef, processes: dict[int, Process]) -> Identity | Absent | Unknown:
@@ -189,7 +189,7 @@ def identify(ref: PaneRef, processes: dict[int, Process]) -> Identity | Absent |
             node = processes[node.parent]
         if node.pid != root.pid or not owner or not owner.kind:
             continue
-        token = hashlib.sha256((root_key(root) + root_key(owner)).encode()).hexdigest()[:32]
+        token = digest_id(root_key(root) + root_key(owner))
         identity = Identity(owner.kind, token, owner.pid, owner.group, owner.evidence,
                             owner.state in "Tt")
         if identity.stopped:

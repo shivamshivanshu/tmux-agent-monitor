@@ -65,19 +65,21 @@ class Terminal:
 
 
 class Scratch:
-    def __init__(self) -> None:
+    def __init__(self, *, socket_name: str = "sock,et '1") -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
-        self.socket = str(self.home / "sock,et '1")
+        self.socket = str(self.home / socket_name)
         self.env = dict(HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / ".config"),
                         PATH=os.environ["PATH"], SHELL="/bin/sh", TERM="xterm-256color",
                         LC_ALL="C.UTF-8")
         self.cmd = ["tmux", "-N", "-S", self.socket]
         self.clients: list[Terminal] = []
 
-    def start(self, command: str = "sleep 600", config: str = "/dev/null") -> None:
-        subprocess.run(["tmux", "-S", self.socket, "-f", config, "new-session",
-                        "-d", "-s", "first", command], env=self.env, check=True, timeout=8)
+    def start(self, command: str | None = "sleep 600", config: str = "/dev/null") -> None:
+        args = ["tmux", "-S", self.socket, "-f", config, "new-session", "-d", "-s", "first"]
+        if command is not None:
+            args.append(command)
+        subprocess.run(args, env=self.env, check=True, timeout=8)
 
     def run(self, *args: str) -> str:
         return subprocess.run([*self.cmd, *args], env=self.env, text=True, check=True,

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import os
 import re
 import secrets
@@ -30,7 +29,7 @@ def reason(row: Row) -> str | None:
 
 
 def digest(value: object) -> str:
-    return hashlib.sha256(json.dumps(value, separators=(",", ":")).encode()).hexdigest()[:24]
+    return hashlib.sha256(codec.compact_json(value)).hexdigest()[:24]
 
 
 def signature(rows: list[Row]) -> str:
@@ -38,25 +37,28 @@ def signature(rows: list[Row]) -> str:
                          for r in rows))
 
 
-def frames(rows: list[Row], server_id: str, seq: int, now: float) -> dict[str, bytes]:
+def frames(rows: list[Row], server_id: str, seq: int, now: float, *,
+           include_detail: bool = True) -> dict[str, bytes]:
     def elapsed(row: Row) -> int:
         return min(2**31 - 1, max(0, int(now - row.state.since)))
 
     def value(payload: dict) -> bytes:
-        return base64.b64encode(json.dumps(payload, separators=(",", ":")).encode())
+        return base64.b64encode(codec.compact_json(payload))
 
     waiting = [elapsed(r) for r in rows if r.state.mark == "W"]
     unread = [elapsed(r) for r in rows if r.state.mark == "D"]
     counts = dict(v=1, server=server_id, seq=seq, waiting=len(waiting),
                   running=sum(r.state.mark == "R" for r in rows), unread=len(unread),
                   oldest_waiting_s=max(waiting, default=None), oldest_unread_s=max(unread, default=None))
+    summary = PREFIX + value(counts) + b"\a"
+    if not include_detail:
+        return {"summary": summary}
+
     items = [dict(id=digest((server_id, r.key)), kind=r.state.kind.value, phase=r.state.phase.value,
                   unread=r.state.mark == "D", reason=reason(r), elapsed_s=elapsed(r))
              for r in sorted(rows, key=navigate.priority)[:MAX_ROWS]]
-    summary = value(counts)
     detail = value(dict(counts, total=len(rows), rows=items, omitted=len(rows) - len(items)))
-    return {"summary": PREFIX + summary + b"\a",
-            "detail": PREFIX + (detail if len(detail) <= MAX_VALUE else summary) + b"\a"}
+    return {"summary": summary, "detail": PREFIX + detail + b"\a" if len(detail) <= MAX_VALUE else summary}
 
 
 MAX_CLIENTS = 8
@@ -269,7 +271,8 @@ def publish(server: Server, period: int) -> set[str]:
             feed = replace(feed, server_id=secrets.token_hex(12), seq=0)
         feed = replace(feed, seq=feed.seq + 1, signature="-")
         save(bounded, feed)
-        output = frames(rows, feed.server_id, feed.seq, time.time())
+        output = frames(rows, feed.server_id, feed.seq, time.time(),
+                        include_detail=any(a.mode == "detail" for a in recipients))
         for entry in recipients:
             frame = output[entry.mode]
             written = deliver(bounded, feed, entry, frame)

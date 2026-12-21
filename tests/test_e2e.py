@@ -13,10 +13,8 @@ from tests.support import ROOT, WAIT, WORK, Scratch, TmuxTest, eventually
 class ColdStartTest(unittest.TestCase):
     @unittest.skipUnless((Path.home() / ".tmux/plugins/tpm/tpm").is_file(), "local TPM absent")
     def test_offline_tpm(self) -> None:
-        s = Scratch()
+        s = Scratch(socket_name="private")
         self.addCleanup(s.close)
-        s.socket = str(s.home / "private")
-        s.cmd[-1] = s.socket
         s.env["TMUX_TMPDIR"] = str(s.home)
         config = s.home / ".config/tmux/tmux.conf"
         plugins = config.parent / "plugins"

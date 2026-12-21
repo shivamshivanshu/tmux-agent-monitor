@@ -123,9 +123,9 @@ def seal(server: Server, snap: resume.Snapshot, folder: Path, before: resume.Cap
     if commands:
         commands.insert(0, f"set -s @am_resumed {snap.generation}")
     if server.call("show", "-sqv", "@am_session_side") == "1":
+        retained = {target.partition(":")[0] for target, (pane, _) in after.panes.items() if pane in prior}
         for name, enabled in snap.panels.items():
-            if name not in after.panels or any(pane in prior for target, (pane, _) in after.panes.items()
-                                                if target.startswith(name + ":")):
+            if name not in after.panels or name in retained:
                 continue
             sid, _ = after.panels[name]
             option = sidebar.option(sid)

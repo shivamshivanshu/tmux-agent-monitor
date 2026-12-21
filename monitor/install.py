@@ -95,7 +95,7 @@ def put_format(server: Server, name: str, value: str) -> None:
 
 
 def save(server: Server, data: dict) -> None:
-    token = base64.urlsafe_b64encode(json.dumps(data, separators=(",", ":")).encode()).decode()
+    token = base64.urlsafe_b64encode(codec.compact_json(data)).decode()
     server.publish("set -s @am_install " + token)
 
 
@@ -112,7 +112,7 @@ def owned_hooks(server: Server, slots: dict[str, list[str]], epoch: str) -> list
 def unhook(server: Server, data: dict) -> None:
     for scope, name in owned_hooks(server, data.get("hooks", {}), data["epoch"]):
         server.publish(shlex.join(["set-hook", scope + "u", name]))
-    sessions = server.call("list-sessions", "-F", "#{session_id} #{@am_watch}")
+    sessions = server.call(*schedule.SESSIONS)
     for line in sessions.splitlines():
         sid, _, command = line.partition(" ")
         if command and data.get("epoch") in command:
@@ -293,8 +293,8 @@ def doctor(server: Server) -> str:
         lines.append("check timer or run scan to repair")
     mode = resume.mode(server)
     lines.append("chat resume " + mode)
-    if mode == "auto" and setting(server, "resurrect", "off") != "on":
-        lines.append("automatic restore requires @agent-monitor-resurrect on")
     if setting(server, "resurrect", "off") == "on":
-        lines.extend(resurrect.diagnose(server, data.get("resurrect")))
+        lines.extend(resurrect.diagnose(server, data.get("resurrect"), mode))
+    elif mode == "auto":
+        lines.append("automatic restore requires @agent-monitor-resurrect on")
     return "\n".join(lines + data.get("warnings", []))

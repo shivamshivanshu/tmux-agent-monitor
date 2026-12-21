@@ -36,7 +36,7 @@ for line in sys.stdin:
 
 class Fixture(unittest.TestCase):
     def setUp(self) -> None:
-        self.s = Scratch()
+        self.s = Scratch(socket_name="sock")
         self.addCleanup(self.s.close)
         home = self.s.home
         tools = home / "bin"
@@ -57,17 +57,11 @@ class Fixture(unittest.TestCase):
         env = patch.dict(os.environ, XDG_STATE_HOME=self.s.env["XDG_STATE_HOME"])
         env.start()
         self.addCleanup(env.stop)
-        self.s.socket = str(home / "sock")
-        self.s.cmd[-1] = self.s.socket
         self.start()
 
-    def start(self, command: str = "sleep 600") -> None:
+    def start(self, command: str | None = "sleep 600") -> None:
         self.s.env.pop("TMUX", None)
-        if command:
-            self.s.start(command)
-        else:
-            subprocess.run(["tmux", "-S", self.s.socket, "-f", "/dev/null", "new-session",
-                            "-d", "-s", "first"], env=self.s.env, check=True, timeout=8)
+        self.s.start(command)
         self.s.env["TMUX"] = self.s.run("display", "-p", "#{socket_path},#{pid},0")
 
     def install(self, mode: str = "manual") -> None:
@@ -244,7 +238,7 @@ class Protected(Fixture):
         self.run_script(resurrect.WRAPPER, "quiet")
         self.assertTrue(self.latest().layout)
 
-    def restart(self, command: str = "") -> None:
+    def restart(self, command: str | None = None) -> None:
         self.s.run("kill-server")
         eventually(lambda: not Path(self.s.socket).exists() or
                    subprocess.run([*self.s.cmd, "list-sessions"], env=self.s.env,

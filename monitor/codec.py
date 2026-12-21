@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import re
 from dataclasses import fields
@@ -49,9 +50,16 @@ def _valid(state: PaneState) -> bool:
     )
 
 
+def compact_json(value: object) -> bytes:
+    return json.dumps(value, separators=(",", ":")).encode()
+
+
+def digest_id(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()[:32] if value else ""
+
+
 def _encode(data: dict) -> str:
-    payload = json.dumps(data, separators=(",", ":")).encode()
-    return _VERSION + base64.urlsafe_b64encode(payload).decode().rstrip("=")
+    return _VERSION + base64.urlsafe_b64encode(compact_json(data)).decode().rstrip("=")
 
 
 def _decode(token: str) -> dict:

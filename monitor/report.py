@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import subprocess
@@ -13,10 +12,6 @@ from .tmux import Server, TmuxError
 
 BUDGET = 0.2
 EXPIRY = 5.0
-
-
-def digest(value: str) -> str:
-    return hashlib.sha256(value.encode()).hexdigest()[:32] if value else ""
 
 
 def pending(token: str, epoch: str, owner: Identity, prior: PaneState | None, now: float) -> Hint | None:
@@ -111,7 +106,7 @@ def submit(agent: str, event: str, session_id: str | None, turn_id: str,
                 prior = codec.decode(ref.record)
                 inbox = pending(ref.inbox, server.epoch, owner, prior, time.monotonic())
                 new = Hint(server.epoch, owner.fingerprint, kind, revision, action,
-                           digest(session_id), digest(turn_id), reason=reason)
+                           codec.digest_id(session_id), codec.digest_id(turn_id), reason=reason)
                 hint = merge(prior, inbox, new)
                 if hint:
                     commands.append(f"set -p -t {pane} @am_inbox {codec.encode_hint(hint)}")

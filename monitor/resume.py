@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Iterator
 
-from . import codec, inventory, navigate, process, report, schedule, sidebar
+from . import codec, inventory, navigate, process, schedule, sidebar
 from .model import Event, Identity, Kind, PaneRef
 from .tmux import Server, TmuxError
 
@@ -69,7 +69,7 @@ class State:
 
 
 def generation(nonce: str, chats: tuple[Chat, ...]) -> str:
-    return nonce + report.digest(nonce + json.dumps([asdict(chat) for chat in chats]))
+    return nonce + codec.digest_id(nonce + json.dumps([asdict(chat) for chat in chats]))
 
 
 def valid_text(value: str) -> bool:
@@ -163,7 +163,7 @@ def locked(*, hook: bool = False, discard: bool = False) -> Iterator[tuple[Path,
 
 
 def write(file: Path, state: State) -> None:
-    data = json.dumps(asdict(state), separators=(",", ":")).encode()
+    data = codec.compact_json(asdict(state))
     if len(data) > LIMIT or not valid(state):
         raise TmuxError("cannot save resume state")
     fd, temporary = tempfile.mkstemp(dir=file.parent)
@@ -181,7 +181,7 @@ def clear() -> None:
 
 
 def prefix(server: Server) -> str:
-    return report.digest(server.socket) + ":" + report.digest(f"{server.pid}:{server.epoch}") + ":"
+    return codec.digest_id(server.socket) + ":" + codec.digest_id(f"{server.pid}:{server.epoch}") + ":"
 
 
 def previous_revision(server: Server, pane: str, revision: int) -> int | None:
@@ -215,7 +215,7 @@ def conflicts(ref: PaneRef, owner: Identity, epoch: str, live: Live) -> bool:
     for item in (hint if hint and hint.epoch == epoch else None, state):
         if (item and item.kind == owner.kind and item.fingerprint == owner.fingerprint
                 and item.revision > live.revision
-                and ((item.session and item.session != report.digest(live.uuid))
+                and ((item.session and item.session != codec.digest_id(live.uuid))
                      or (item == hint and hint.event == Event.END))):
             return True
     return False
@@ -288,7 +288,7 @@ def publish(server: Server, ticket: str, before: Capture, layout: str = "",
         with locked() as (file, state):
             if state.ticket != ticket:
                 raise TmuxError("save superseded")
-            scope = report.digest(server.socket) + ":"
+            scope = codec.digest_id(server.socket) + ":"
             live = {k: v for k, v in state.live.items() if not k.startswith(scope) or k in after.chats}
             write(file, replace(state, live=live, latest=snap))
         return len(chats)

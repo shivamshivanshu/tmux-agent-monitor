@@ -122,6 +122,10 @@ def work_pane(server: Server, client: Client, value: str) -> str:
     return client.pane
 
 
+def panel_command(server: Server, session: str, nonce: str) -> list[str]:
+    return [schedule.CLI, "--server", str(server.pid), "--epoch", server.epoch, "panel", session[1:], nonce]
+
+
 def placement(server: Server, dest: Window, session: str, side: Launch | None, settings: Settings) -> str:
     name = option(session)
     flags = "-bhdf" if settings.position == Position.LEFT else "-hdf"
@@ -138,8 +142,7 @@ def placement(server: Server, dest: Window, session: str, side: Launch | None, s
         owner = pending + ":#{pane_id}:#{pane_pid}"
         commands = [
             f"set -s {name} {pending}",
-            shlex.join(["split-window", *split, schedule.CLI, "--server", str(server.pid),
-                        "--epoch", server.epoch, "panel", session[1:], nonce]),
+            shlex.join(["split-window", *split, *panel_command(server, session, nonce)]),
             f"set -pt {target} synchronize-panes off",
             f"set -pt {target} remain-on-exit off",
             f"set -sF -t {target} {name} '{owner}'",

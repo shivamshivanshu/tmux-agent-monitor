@@ -18,11 +18,9 @@ GEOMETRY = "#{pane_index}:#{pane_left}:#{pane_top}:#{pane_width}:#{pane_height}:
 
 class SaveTest(unittest.TestCase):
     def scratch(self) -> Scratch:
-        s = Scratch()
-        self.addCleanup(s.close)
         # Upstream scripts parse the socket up to the first comma.
-        s.socket = str(s.home / "sock")
-        s.cmd[-1] = s.socket
+        s = Scratch(socket_name="sock")
+        self.addCleanup(s.close)
         s.start()
         s.env["TMUX"] = f"{s.socket},{s.run('display', '-p', '#{pid}')},0"
         s.run("set", "-g", "@agent-monitor-side-mode", "session",
