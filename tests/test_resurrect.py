@@ -290,7 +290,7 @@ class SaveTest(unittest.TestCase):
         cleanup = sidebar.cleanup
 
         def replace(server: Server, **kwargs: object) -> None:
-            s.run("respawn-pane", "-kt", pane, "sleep 600")
+            s.run("respawn-pane", "-kt", pane, "sleep", "600")
             cleanup(server, **kwargs)
 
         with patch.object(sidebar, "cleanup", replace), self.assertRaises(TmuxError):
