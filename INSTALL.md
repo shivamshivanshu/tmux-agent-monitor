@@ -44,7 +44,8 @@ set -g @agent-monitor-key-label 'N'
    `~/.config/tmux/tmux.conf`, edit and source that file instead.
 2. Press your tmux prefix, then **Shift-I** to install with TPM. The default
    prefix is **Ctrl-B**. If you already installed the plugin, use **Shift-U**
-   and select `tmux-agent-monitor` to update it.
+   and select `tmux-agent-monitor` to update it. Reload the configuration
+   after the update so the running server uses the new hooks and worker.
 3. Press **prefix + B** to toggle the panel. Use **prefix + G** for the wide
    picker, including on small or zoomed windows. In either list, press
    **a** to show just waiting agents and unseen completions.
@@ -53,6 +54,10 @@ The plugin defaults to a popup when you omit the side mode. For a session
 split, set `@agent-monitor-side-start` to `on` to open it automatically.
 The default sizes require 115 columns, including one column for the border.
 See [controls and settings](README.md#controls) for details.
+
+If you plan to move a checkout installed by an older version, update and
+reload it once at the original path first. This records the installed
+watcher command so the next reload can remove it after the move.
 
 ### Saving layouts
 
@@ -142,8 +147,10 @@ follow the [optional Claude Code and Codex hook setup](README.md#optional-agent-
 From the plugin directory, run `bin/agent-monitor wezterm summary` in the
 intended client. Use `detail` instead of `summary` only if you also want
 individual agent states sent to that terminal. Run `bin/agent-monitor wezterm off`
-to stop. There is no installation-wide opt-in. For multiple viewers, use
-[`--client` and review the privacy limits](docs/wezterm.md).
+to stop. Each new attachment starts off, and reloading the monitor clears
+the opt-in. Run the command again after either event. Displaying the feed
+requires a separate WezTerm reader. See the [protocol and client selection
+guide](docs/wezterm.md) if several clients can see the same pane.
 
 ### Uninstall
 

@@ -229,12 +229,14 @@ tmux monitor alone leaves the agent hooks and their toasts active.
 
 ## Optional WezTerm feed
 
-Run `bin/agent-monitor wezterm summary` inside tmux to send server counts
-to this client terminal. Each attachment starts off. Use `wezterm detail`
-to include up to 12 anonymous agent rows, or `wezterm off` to revoke.
-This publishes a user variable for a separate display. It does not install
-a GUI, acknowledge unread agents or emit notifications. See the
-[wire format, privacy and delivery limits](docs/wezterm.md).
+From the plugin directory inside tmux, run `bin/agent-monitor wezterm summary`
+to send server-wide counts and ages to the current terminal. Use `detail`
+to include up to 12 anonymous agent rows or `off` to stop. Detaching or
+reloading the monitor clears the opt-in.
+
+A separate WezTerm reader must consume the `TMUX_AGENT_DESK_V1` user variable
+to display the feed. Publishing leaves unread agents unchanged and sends no
+notifications. See the [wire format, privacy and delivery limits](docs/wezterm.md).
 
 ## Diagnostics and limits
 
