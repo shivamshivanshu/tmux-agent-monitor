@@ -295,7 +295,12 @@ Tests use disposable home directories, tmux sockets, simulated agents and
 real terminal devices. The TPM test exercises the [Quickstart](INSTALL.md#quickstart) when
 `~/.tmux/plugins/tpm` is installed. Set `AM_RESURRECT_PLUGIN` and
 `AM_CONTINUUM_PLUGIN` to the respective checkout directories to run the real
-save and restore tests. CI exercises tmux 3.7b, 3.8 and 3.8a on Linux and macOS.
+save and restore tests.
+
+CI uses the latest stable Python 3 and Homebrew tmux on Linux and macOS.
+Both run the diagnostic probe. Linux runs the full suite, and macOS checks
+process detection, TPM startup and navigation. To exercise the polling
+fallback locally, put tmux 3.7b first on `PATH` before running the tests.
 
 See [benchmarks](docs/benchmarks.md) for the measurement procedure, timings
 and CPU overhead. The scanner uses procfs on Linux and system ps on macOS.
