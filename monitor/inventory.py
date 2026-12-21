@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 
 from . import codec
 from .model import Alias, PaneRef, Row
-from .tmux import Server
+from .tmux import Server, TmuxError
 
 FIELDS = ("session_id", "window_id", "window_index", "pane_id", "pane_index", "pane_tty",
           "pane_pid", "pane_width", "pane_height", "pane_dead", "pane_output_generation",
@@ -51,11 +51,13 @@ def read(server: Server, *, verify: bool = False) -> list[PaneRef]:
     return parse_panes(server.call("list-panes", "-a", "-F", VERIFY_FORMAT if verify else FORMAT))
 
 
-def parse_panes(output: str) -> list[PaneRef]:
+def parse_panes(output: str, *, strict: bool = False) -> list[PaneRef]:
     panes: dict[str, PaneRef] = {}
     for line in output.splitlines():
         ref = parse_pane(line)
         if not ref:
+            if strict:
+                raise TmuxError("invalid pane inventory")
             continue
         prior = panes.get(ref.pane)
         if prior:

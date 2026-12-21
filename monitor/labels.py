@@ -88,19 +88,34 @@ class Labels:
         self.paths: dict[tuple[str, str], str] = {}
         self.sessions: dict[str, str] = {}
 
+    def prepare(self, rows: list[Row]) -> None:
+        if all(row.key in self.paths and all(a.session in self.sessions for a in row.ref.aliases)
+               for row in rows):
+            return
+        # A newline in a directory name must never create a second pane record.
+        fmt = ("#{pane_id}\t#{pane_pid}\t#{session_id}\t"
+               "#{?#{m/r:[[:cntrl:]],#{session_name}},,#{session_name}}\t"
+               "#{?#{m/r:[[:cntrl:]],#{pane_current_path}},,#{pane_current_path}}")
+        output = self.server.call("list-panes", "-a", "-f", "#{?@am_record,1,0}", "-F", fmt)
+        keys = {(row.ref.pane, str(row.ref.root)): row.key for row in rows}
+        for line in output.split("\n"):
+            fields = line.split("\t")
+            if len(fields) != 5:
+                continue
+            pane, pid, sid, name, path = fields
+            key = keys.get((pane, pid))
+            if key:
+                self.paths.setdefault(key, path)
+                self.sessions.setdefault(sid, ellipsize(name, 24) or sid)
+
     def session(self, sid: str) -> str:
-        if sid not in self.sessions:
-            name = self.server.call("display", "-pt", sid + ":", "#{session_name}")
-            self.sessions[sid] = ellipsize(name, 24)
-        return self.sessions[sid]
+        return self.sessions.get(sid, sid)
 
     def name(self, row: Row, alias: Alias) -> str:
         label = custom(row)
         if label:
             return label
-        if row.key not in self.paths:
-            self.paths[row.key] = self.server.call("display", "-pt", row.ref.pane, "#{pane_current_path}")
-        path = self.paths[row.key]
+        path = self.paths.get(row.key, "")
         if path not in self.projects:
             self.projects[path] = project(path) if os.path.isabs(path) else ""
         return self.projects[path] or f"{self.session(alias.session)}:{alias.index}"

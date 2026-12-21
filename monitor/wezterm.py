@@ -103,7 +103,10 @@ class Feed:
 
 
 def load(server: Server) -> Feed:
-    token = server.call("show", "-sqv", OPTION)
+    return parse_feed(server.call("show", "-sqv", OPTION), server.epoch)
+
+
+def parse_feed(token: str, expected_epoch: str) -> Feed:
     if not token:
         return Feed(secrets.token_hex(12))
     error = TmuxError("invalid WezTerm state, reload the monitor")
@@ -111,7 +114,7 @@ def load(server: Server) -> Feed:
             r"[a-f0-9]{24} [a-f0-9]{24} [0-9]{1,16} [0-4] (-|[a-f0-9]{24})( [^ ]+)*", token):
         raise error
     epoch, sid, seq, ticks, signature, *entries = token.split(" ")
-    if epoch != server.epoch or int(seq) > MAX_SEQ or len(entries) > MAX_CLIENTS:
+    if epoch != expected_epoch or int(seq) > MAX_SEQ or len(entries) > MAX_CLIENTS:
         raise error
     clients = []
     for item in entries:
@@ -132,8 +135,13 @@ def save(server: Server, feed: Feed) -> None:
                    "set -s @am_wezterm_enabled 1" if feed.clients else "set -su @am_wezterm_enabled")
 
 
-def active(server: Server, feed: Feed) -> tuple[Attachment, ...]:
-    live = server.call(*CLIENTS).splitlines()
+def subscriptions(server: Server) -> tuple[Feed, tuple[Attachment, ...]]:
+    output = server.call(*CLIENTS, ";", "display", "-p", "feed #{" + OPTION + "}")
+    clients, marker, token = output.partition("feed ")
+    if not marker:
+        raise TmuxError("missing WezTerm state")
+    feed = parse_feed(token, server.epoch)
+    live = clients.splitlines()
     result = []
     for entry in feed.clients:
         try:
@@ -141,7 +149,7 @@ def active(server: Server, feed: Feed) -> tuple[Attachment, ...]:
                 result.append(entry)
         except (OSError, TmuxError):
             continue
-    return tuple(result)
+    return feed, tuple(result)
 
 
 def deliver(server: Server, feed: Feed, entry: Attachment, frame: bytes) -> int:
@@ -180,11 +188,10 @@ def write_frame(server: Server, reserved: Feed, entry: Attachment, frame: bytes)
 def clear(server: Server) -> None:
     server = replace(server, deadline=time.monotonic() + BUDGET)
     try:
-        feed = load(server)
-        if feed.clients:
-            for entry in active(server, feed):
-                if 0 < deliver(server, feed, entry, CLEAR) < len(CLEAR):
-                    feed = replace(feed, clients=tuple(a for a in feed.clients if a != entry))
+        feed, clients = subscriptions(server)
+        for entry in clients:
+            if 0 < deliver(server, feed, entry, CLEAR) < len(CLEAR):
+                feed = replace(feed, clients=tuple(a for a in feed.clients if a != entry))
     except (TmuxError, OSError):
         pass
 
@@ -200,8 +207,7 @@ def configure(server: Server, mode: str, name: str | None) -> str:
         identity, = matches
         tty = identity[len(prefix):]
         selected = Attachment(mode, identity, device(os.lstat(tty)))
-        feed = load(server)
-        current = active(server, feed)
+        feed, current = subscriptions(server)
         prior = next((a for a in current if a.client == identity), None)
         if prior and prior.mode == mode and server.call("display", "-p", ENABLED) == "1":
             return mode + " queued" if prior.pending or feed.signature == "-" else mode
@@ -230,10 +236,12 @@ def configure(server: Server, mode: str, name: str | None) -> str:
 
 def snapshot(server: Server) -> list[Row] | None:
     settled = "#{&&:#{m/r:^[0-9]+$,#{@am_last_scan}},#{&&:#{==:#{@am_cursor},},#{==:#{@am_scan_clean},1}}}"
-    if server.call("display", "-p", settled) != "1":
+    output = server.call("display", "-p", settled, ";", "list-panes", "-a", "-F", inventory.FORMAT)
+    clean, _, panes = output.partition("\n")
+    if clean != "1" or not panes:
         return None
     rows = []
-    for ref in inventory.read(server):
+    for ref in inventory.parse_panes(panes, strict=True):
         if ref.dead:
             continue
         state = codec.decode(ref.record)
@@ -249,8 +257,7 @@ def publish(server: Server, period: int) -> set[str]:
     sent: set[str] = set()
     bounded = replace(server, deadline=time.monotonic() + BUDGET)
     try:
-        feed = load(bounded)
-        clients = active(bounded, feed)
+        feed, clients = subscriptions(bounded)
         ticks = feed.ticks + bool(period)
         due = bool(period and ticks >= period)
         updated = replace(feed, clients=clients, ticks=0 if due else ticks,
