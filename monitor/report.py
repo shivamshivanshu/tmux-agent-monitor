@@ -5,6 +5,7 @@ import time
 from dataclasses import replace
 
 from . import codec, inventory, process, schedule
+from .agents import AGENTS
 from .model import Event, Hint, Identity, Kind, PaneState, Phase, WaitReason
 from .tmux import Server, TmuxError
 
@@ -86,8 +87,8 @@ def submit(agent: str, event: str, session_id: str | None, turn_id: str,
         kind = Kind(agent)
         capture_only = event == "SessionStart"
         action = Event.PROMPT if capture_only else Event(event)
-        if (action == Event.SAMPLE or (action == Event.REQUEST and kind != Kind.CODEX)
-                or (action == Event.NOTIFY and kind != Kind.CLAUDE)):
+        if (action == Event.SAMPLE or (action in (Event.REQUEST, Event.NOTIFY)
+                                       and action != AGENTS[kind].ATTENTION_EVENT)):
             return
         server = Server.connect(deadline=revision / 1_000_000_000 + BUDGET)
         if not server.epoch:

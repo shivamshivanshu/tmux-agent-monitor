@@ -6,13 +6,12 @@ import re
 import sys
 from dataclasses import dataclass
 
-from .model import Event, WaitReason
+from .agents import AGENTS
+from .model import Event, Kind, WaitReason
 from .tmux import Server, TmuxError, inherited
 
 MAX_INPUT = 1 << 20
 MAX_TOAST = 512
-REQUEST = {"claude": Event.NOTIFY, "codex": Event.REQUEST}
-SUBTYPES = {"permission_prompt": WaitReason.PERMISSION, "elicitation_dialog": WaitReason.QUESTION}
 STATES = {"capture": ("SessionStart",), "busy": (Event.PROMPT, Event.TOOL), "done": (Event.STOP,), "clear": (Event.END,)}
 
 
@@ -32,12 +31,13 @@ def invalid_constant(_: str) -> None:
 
 
 def parse(argv: list[str], raw: bytes) -> Hook | None:
-    agent = "claude"
+    agent = Kind.CLAUDE.value
     if argv[:1] == ["--agent"] and len(argv) >= 2:
         agent, argv = argv[1], argv[2:]
-    if agent not in REQUEST or len(argv) > 1 or len(raw) > MAX_INPUT:
+    if len(argv) > 1 or len(raw) > MAX_INPUT:
         return None
     try:
+        adapter = AGENTS[Kind(agent)]
         data = json.loads(raw.decode(), parse_constant=invalid_constant)
     except ValueError, RecursionError:
         return None
@@ -52,10 +52,12 @@ def parse(argv: list[str], raw: bytes) -> Hook | None:
         if event not in ("SessionStart", Event.END, Event.PROMPT):
             return None
         session = None
-    subtype = data.get("notification_type")
-    if "notification_type" in data and (argv or agent != "claude" or not isinstance(subtype, str)
-                                        or subtype not in SUBTYPES):
-        return None
+    reason = None
+    if "notification_type" in data:
+        subtype = data["notification_type"]
+        if argv or not isinstance(subtype, str) or subtype not in adapter.NOTIFICATION_TYPES:
+            return None
+        reason = adapter.NOTIFICATION_TYPES[subtype]
     if argv:
         if event not in STATES.get(argv[0], ()):
             return None
@@ -69,14 +71,14 @@ def parse(argv: list[str], raw: bytes) -> Hook | None:
     if "hook_event_name" not in data:
         if not message:
             return None
-    elif event != REQUEST[agent] or (agent == "claude" and subtype not in SUBTYPES):
+    elif event != adapter.ATTENTION_EVENT or (adapter.NOTIFICATION_TYPES and reason is None):
         return None
 
     label = os.path.basename(cwd)
     title = agent.title() + (f" [{label}]" if label else "")
     text = f"{title}: {message or 'needs your attention'}"
     safe = "".join(ch for ch in text[:MAX_TOAST] if ch.isprintable())
-    return Hook(agent, event, session, turn, f"\x1b]9;{safe}\x07", SUBTYPES.get(subtype))
+    return Hook(agent, event, session, turn, f"\x1b]9;{safe}\x07", reason)
 
 
 def terminal() -> str | None:

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 from . import codec, inventory, navigate, process, schedule, sidebar
+from .agents import AGENTS
 from .model import Event, Identity, Kind, PaneRef
 from .tmux import Server, TmuxError
 
@@ -365,8 +366,7 @@ def launch(args: list[str]) -> None:
     if server.call("display", "-pt", pane, "#{pane_id}:#{pane_pid}") != f"{pane}:{os.getpid()}":
         return
     os.chdir(chat.cwd)
-    flag = "resume" if chat.kind == Kind.CODEX else "--resume"
-    subprocess.run([chat.kind.value, flag, chat.uuid], check=False)
+    subprocess.run(AGENTS[chat.kind].resume_command(chat.uuid), check=False)
 
 
 def main(args: list[str]) -> None:

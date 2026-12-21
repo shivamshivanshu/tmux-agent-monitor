@@ -4,6 +4,7 @@ import json
 import re
 from dataclasses import fields
 
+from .agents import AGENTS
 from .model import Event, Hint, Kind, PaneState, Phase, WaitReason
 
 MAX_TOKEN = 1024
@@ -93,9 +94,9 @@ def encode_hint(hint: Hint) -> str:
     if not (_metadata(hint) and hint.revision and type(hint.opened) is bool
             and isinstance(hint.epoch, str) and re.fullmatch("[a-f0-9]{24}", hint.epoch)
             and isinstance(hint.event, Event)
-            and (hint.event != Event.NOTIFY or hint.kind == Kind.CLAUDE)
+            and (hint.event != Event.NOTIFY or hint.event == AGENTS[hint.kind].ATTENTION_EVENT)
             and (hint.reason is None or (hint.event == Event.NOTIFY and isinstance(hint.reason, WaitReason)
-                                        and hint.reason in (WaitReason.PERMISSION, WaitReason.QUESTION)))
+                                        and hint.reason in AGENTS[hint.kind].NOTIFICATION_TYPES.values()))
             and hint.event != Event.REQUEST):
         raise ValueError("invalid hint")
     data = vars(hint).copy()

@@ -1,8 +1,17 @@
 import re
 
-from ..model import Evidence, Phase, WaitReason
+from ..model import Event, Evidence, Kind, Phase, WaitReason
+from .base import SKIP
 
-PROMPT = "›"
+KIND: Kind = Kind.CODEX
+ATTENTION_EVENT: Event = Event.REQUEST
+NOTIFICATION_TYPES: dict[str, WaitReason] = {}
+
+VALUE_OPTIONS = {"-c", "--config", "-m", "--model", "-C", "--cd", "-a", "--ask-for-approval",
+                 "-s", "--sandbox", "-p", "--profile", "--add-dir", "--enable", "--disable",
+                 "--local-provider", "--image", "-i", "--remote", "--remote-auth-token-env"}
+
+PROMPT: str = "›"
 _SEPARATOR = re.compile(r"─{4,}")
 _PROGRESS = re.compile(r"[•◦⠁-⣿] .{1,140}esc to interrupt\)?$")
 _QUEUED = re.compile(r"^(?:(?:↑|up)(?: to)?|shift\+←) edit last queued message")
@@ -57,3 +66,19 @@ def composer(before: list[str], prompt: list[str]) -> Evidence:
     ):
         return Evidence(Phase.UNKNOWN, "partial-prompt")
     return Evidence(Phase.IDLE, "prompt")
+
+
+def is_headless(flags: list[str]) -> bool:
+    args = iter(flags)
+    for arg in args:
+        if arg == "--":
+            break
+        if arg in VALUE_OPTIONS:
+            next(args, None)
+        elif not arg.startswith("-"):
+            return arg in SKIP
+    return False
+
+
+def resume_command(chat_id: str) -> list[str]:
+    return [KIND.value, "resume", chat_id]

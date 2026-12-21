@@ -5,13 +5,13 @@ import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .agents import AGENTS
+from .agents.base import SKIP
 from .codec import digest_id
 from .model import Absent, Identity, Kind, PaneRef, Unknown
 
 NAMES = {kind.value: kind for kind in Kind}
 INTERPRETER = re.compile(r"(?:python(?:3(?:\.\d+)?)?|node|bash|sh|zsh)")
-SKIP = {"exec", "e", "app-server", "mcp-server", "review", "login", "logout", "sandbox",
-        "mcp", "completion", "apply", "debug", "features", "plugin", "update", "doctor"}
 
 
 @dataclass(frozen=True)
@@ -37,23 +37,6 @@ def parse_stat(line: str) -> Process:
                    fields[0], fields[19], comm)
 
 
-VALUE_OPTIONS = {"-c", "--config", "-m", "--model", "-C", "--cd", "-a", "--ask-for-approval",
-                 "-s", "--sandbox", "-p", "--profile", "--add-dir", "--enable", "--disable",
-                 "--local-provider", "--image", "-i", "--remote", "--remote-auth-token-env"}
-
-
-def subcommand(flags: list[str]) -> str:
-    args = iter(flags)
-    for arg in args:
-        if arg == "--":
-            break
-        if arg in VALUE_OPTIONS:
-            next(args, None)
-        elif not arg.startswith("-"):
-            return arg
-    return ""
-
-
 def recognize(proc: Process, args: list[str]) -> Process:
     if not args:
         return proc
@@ -69,11 +52,9 @@ def recognize(proc: Process, args: list[str]) -> Process:
     if not kind:
         return proc
     flags = args[1:]
-    if kind == Kind.CLAUDE and any(a in ("-p", "--print") or a.startswith("--print=") for a in flags):
-        return replace(proc, headless=True)
     if (flags and flags[0] in SKIP) or any(a in {"--version", "-V", "-h", "--help"} for a in flags):
         return replace(proc, headless=True)
-    if kind == Kind.CODEX and subcommand(flags) in SKIP:
+    if AGENTS[kind].is_headless(flags):
         return replace(proc, headless=True)
     return replace(proc, kind=kind, evidence=evidence)
 

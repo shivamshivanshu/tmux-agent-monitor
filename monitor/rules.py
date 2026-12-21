@@ -2,21 +2,22 @@
 
 import re
 
-from ..model import MAX_FRAME, Evidence, Identity, Kind, Phase, Screen
-from . import claude, codex
+from .agents import AGENTS
+from .model import MAX_FRAME, Evidence, Identity, Phase, Screen
 
 _VIEWER = re.compile(
     r"(?:ctrl\+o to (?:collapse|return)|esc (?:to )?(?:exit|close|return)|"
     r"to (?:exit|close) (?:transcript|help)|esc to go back|q to quit)"
 )
-_PROMPT_GAP = re.compile(r"^([❯›])\s+")
-_OPTION = re.compile(r"(?:[❯›] )?\d{1,2}\. .+")
+_PROMPTS = "|".join(re.escape(agent.PROMPT) for agent in AGENTS.values())
+_PROMPT_GAP = re.compile(rf"^({_PROMPTS})\s+")
+_OPTION = re.compile(rf"(?:(?:{_PROMPTS}) )?\d{{1,2}}\. .+")
 
 
 def classify(identity: Identity, screen: Screen) -> Evidence:
     if len(screen.text) > MAX_FRAME or len(screen.text.encode(errors="replace")) > MAX_FRAME:
         return Evidence(Phase.UNKNOWN, "overflow")
-    rules = claude if identity.kind == Kind.CLAUDE else codex
+    rules = AGENTS[identity.kind]
     rows = screen.text.rstrip().split("\n")[-32:]
     lines = [
         _PROMPT_GAP.sub(r"\1 ", line.casefold())

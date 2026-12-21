@@ -1,8 +1,15 @@
 import re
 
-from ..model import Evidence, Phase, WaitReason
+from ..model import Event, Evidence, Kind, Phase, WaitReason
 
-PROMPT = "❯"
+KIND: Kind = Kind.CLAUDE
+ATTENTION_EVENT: Event = Event.NOTIFY
+NOTIFICATION_TYPES: dict[str, WaitReason] = {
+    "permission_prompt": WaitReason.PERMISSION,
+    "elicitation_dialog": WaitReason.QUESTION,
+}
+
+PROMPT: str = "❯"
 _INTERRUPT = re.compile(r"^(?:esc to interrupt|[✢✳✶✻✽·✦✷] .{1,120}esc to interrupt)")
 _SPINNER = re.compile(r"^[✢✳✶✻✽✦✷] [\w -]{1,48}(?:…|\.\.\.)(?: \(.{1,120}\))?$")
 _SEPARATOR = re.compile(r"[─━]{4,}")
@@ -53,3 +60,11 @@ def composer(before: list[str], prompt: list[str]) -> Evidence:
     if len(before) >= 2 and _SPINNER.fullmatch(before[-2]):
         return Evidence(Phase.WORKING, "spinner")
     return Evidence(Phase.IDLE, "prompt")
+
+
+def is_headless(flags: list[str]) -> bool:
+    return any(arg in ("-p", "--print") or arg.startswith("--print=") for arg in flags)
+
+
+def resume_command(chat_id: str) -> list[str]:
+    return [KIND.value, "--resume", chat_id]
