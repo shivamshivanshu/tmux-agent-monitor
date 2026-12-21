@@ -16,7 +16,7 @@ query() {
     # tmux passes stdout to the server. Time out the reader too if the server stalls.
     # shellcheck disable=SC2016
     set -- sh -c '
-        reply=$("$@" && printf .) || exit 1
+        reply=$("$@") || exit 1
         printf %s "$reply"
     ' sh tmux -N -S "$socket" "$@"
     if timer=$(command -v timeout || command -v gtimeout); then
@@ -27,7 +27,7 @@ query() {
 
 fail() {
     [ "$mode" != hook ] || exit 0
-    message="agent-monitor: $1. Set @agent-monitor-python to Python 3.14+ with curses"
+    message="agent-monitor: $1. Set TMUX_AGENT_MONITOR_PYTHON to a Python 3.14+ executable with curses"
     printf '%s\n' "$message" >&2
     case $mode in
         tpm) [ -z "$socket" ] || query display-message -l "$message" >/dev/null ;;
@@ -70,25 +70,18 @@ if [ -z "$socket" ] && [ -n "${TMUX-}" ]; then
     case $session in -1) ;; ''|*[!0-9]*) fail "Invalid TMUX" ;; esac
     socket=${pair%,*}
     [ -n "$socket" ] || fail "Invalid TMUX"
-    expected=$pid,$socket
+    expected=$socket,$pid
 fi
 
-python=
 if [ -n "$socket" ]; then
-    # Keep trailing newlines in the literal option distinguishable from the output delimiter.
-    newline='
-'
-    reply=$(query display-message -p '#{pid},#{socket_path}' ';' show-options -gqv @agent-monitor-python) || fail "Cannot query tmux"
-    identity=${reply%%"$newline"*}
-    [ "$identity" != "$reply" ] || fail "Cannot query tmux"
+    identity=$(query display-message -p '#{socket_path},#{pid}') || fail "Cannot query tmux"
+    [ -n "$identity" ] || fail "Cannot query tmux"
     if [ -n "$expected" ] && [ "$identity" != "$expected" ]; then
         fail "Stale TMUX server"
     fi
-    value=${reply#*"$newline"}
-    if [ "$value" != . ]; then python=${value%"$newline".}; fi
 fi
 
-python=${python:-python3}
+python=${TMUX_AGENT_MONITOR_PYTHON:-python3}
 case $python in
     /*) ;;
     */*|-*) fail "Expected a Python executable name or absolute path" ;;

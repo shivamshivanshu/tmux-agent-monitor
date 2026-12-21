@@ -72,13 +72,12 @@ def probe() -> str:
     with tempfile.TemporaryDirectory() as home:
         socket = str(Path(home) / "probe")
         env = dict(HOME=home, XDG_CONFIG_HOME=home, PATH=os.environ["PATH"],
-                   SHELL="/bin/sh", TERM="xterm-256color", LC_ALL="C.UTF-8")
+                   TMUX_AGENT_MONITOR_PYTHON=sys.executable, SHELL="/bin/sh", TERM="xterm-256color", LC_ALL="C.UTF-8")
         try:
             subprocess.run(["tmux", "-S", socket, "-f", "/dev/null", "new-session", "-d",
                             "-x", "120", "-y", "30", "printf ready; while read word; do echo changed; done"],
                            env=env, check=True, timeout=5)
             server = Server.connect(socket)
-            server.call("set", "-g", "@agent-monitor-python", sys.executable)
             return "isolated probe passed\n" + exercise(server)
         except subprocess.SubprocessError as error:
             raise TmuxError("probe failed: tmux startup") from error

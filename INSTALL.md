@@ -6,6 +6,9 @@ installs the public plugin for you. No fork or manual clone is required.
 
 ## Quickstart
 
+[Choose a Python interpreter](#choosing-python) before starting tmux if
+`python3` is too old or lacks curses.
+
 Paste this block into `~/.tmux.conf` **before** the line that runs TPM.
 The default panel opens on the right and follows your active window.
 Set `@agent-monitor-side-position` to `left` to move it.
@@ -20,7 +23,6 @@ Set `@agent-monitor-side-position` to `left` to move it.
 # set -g @agent-monitor-resume 'manual'
 
 set -g @plugin 'shivamshivanshu/tmux-agent-monitor'
-# set -g @agent-monitor-python '/absolute/path/to/python3.14'
 set -g @agent-monitor-side-position 'right'
 set -g @agent-monitor-side-width '34'
 set -g @agent-monitor-min-work-width '80'
@@ -63,27 +65,41 @@ watcher command so the next reload can remove it after the move.
 
 ### Choosing Python
 
-When upgrading, check that `python3` is Python 3.14+ with curses. If needed,
-uncomment `@agent-monitor-python` above and set it to one executable name
-(such as `python3.14`) or an absolute path. Paths can contain spaces. Flags,
-relative paths and shell commands are unsupported. Each caller resolves
-a name on its own PATH. Use an absolute path when tmux, agents and your
-shell have different environments.
+Each launcher uses `TMUX_AGENT_MONITOR_PYTHON` from its own environment,
+including hooks and commands outside tmux. An unset or empty value selects
+`python3`. The old `@agent-monitor-python` option is ignored. Remove it
+from your tmux configuration.
 
-Each launch uses the target server's global setting, or `python3` when
-the setting is empty or unset. A name like `python3.14` selects that exact
-executable. If you remove it during an upgrade, update the setting too.
-Hooks silently skip events when the interpreter is unavailable.
+To override the default, add an export to your shell startup file before
+starting tmux and your agents. For example, if `python3.14` is on PATH, use
+
+```sh
+export TMUX_AGENT_MONITOR_PYTHON=python3.14
+```
+
+Use one literal executable name or an absolute path. Paths can contain
+spaces. Flags, relative paths and shell commands are unsupported. Each
+caller resolves a name on its own PATH, so prefer an absolute path if
+tmux and your agents have different environments.
+
+For a running server, run the export in your shell, then update tmux
+before reloading your configuration.
+
+```sh
+tmux set-environment -g TMUX_AGENT_MONITOR_PYTHON "$TMUX_AGENT_MONITOR_PYTHON"
+```
+
+To return to `python3`, remove the export, run `unset TMUX_AGENT_MONITOR_PYTHON`
+and `tmux set-environment -gu TMUX_AGENT_MONITOR_PYTHON`, then reload.
+In either case, update existing shells and restart agents from a refreshed
+shell. Hooks silently skip events when the interpreter is unavailable.
 
 On install or reload, the monitor reports an outdated Python version before
 changing the server. If curses cannot load, tracking and keyboard navigation
 still work. The sidebar, picker, peek and label editor stay disabled.
 Run `bin/agent-monitor doctor` inside tmux to check the interpreter and
-warnings. To return to `python3`, remove the option from your config, run
-`tmux set -gu @agent-monitor-python` and reload the config.
-
-Outside tmux, use `bin/agent-monitor -S /path/to/socket doctor` to select
-a server. Without a target, hooks and `doctor --probe` use `python3` on PATH.
+warnings. Outside tmux, use `bin/agent-monitor -S /path/to/socket doctor`
+to select a server. The socket only determines which server to check.
 
 ### Saving layouts
 

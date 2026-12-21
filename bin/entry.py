@@ -17,7 +17,7 @@ mode = sys.argv.pop(1)
 if sys.version_info < (3, 14):
     if mode == "hook":
         sys.exit(0)
-    print("agent-monitor needs Python 3.14+ with curses. Set @agent-monitor-python", file=sys.stderr)
+    print("agent-monitor needs Python 3.14+ with curses. Export TMUX_AGENT_MONITOR_PYTHON", file=sys.stderr)
     if mode == "launch":
         login_shell()
     sys.exit(1)

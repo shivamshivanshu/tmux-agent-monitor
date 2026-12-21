@@ -10,13 +10,16 @@ turn ended while you were away. Check the output for success or failure.
 
 ## Quickstart
 
+Requires tmux 3.7+ and Python 3.14+ with curses. If `python3` does not
+meet that requirement, export [`TMUX_AGENT_MONITOR_PYTHON`](INSTALL.md#choosing-python)
+before starting tmux and your agents.
+
 With [TPM](https://github.com/tmux-plugins/tpm), put this before TPM starts
 in your tmux configuration.
 
 ```tmux
 # -----BEGIN----- tmux-agent-monitor
 set -g @plugin 'shivamshivanshu/tmux-agent-monitor'
-# set -g @agent-monitor-python '/absolute/path/to/python3.14'
 set -g @agent-monitor-side-position 'right'
 # Optional, requires the agent hooks
 # set -g @agent-monitor-resume 'manual'
@@ -24,9 +27,7 @@ set -g @agent-monitor-side-position 'right'
 ```
 
 Reload your configuration and press **prefix + I** to install. Use
-**prefix + B** to hide or reopen the sidebar. Requires tmux 3.7+ and Python 3.14+ with curses.
-If `python3` is older, set [`@agent-monitor-python`](INSTALL.md#choosing-python)
-to the absolute interpreter path before reloading.
+**prefix + B** to hide or reopen the sidebar.
 
 [Copy the full Quickstart configuration](INSTALL.md#quickstart) for panel
 sizing, startup, key bindings and tmux-resurrect. The monitor works
@@ -236,8 +237,8 @@ Run `bin/agent-monitor doctor --probe` to test the binary on PATH in a
 disposable server without loading your config. It checks capture, split
 geometry, focus, hook delivery and whether the installed watcher triggers
 a scan. On the polling backend it waits for a completed periodic scan.
-The probe uses the selected Python for its own workers. Outside tmux it
-requires `python3` on PATH and does not accept `-S`.
+The probe uses the selected Python for its own workers, even outside
+tmux. It does not accept `-S`.
 
 ```sh
 bin/agent-monitor list --json
