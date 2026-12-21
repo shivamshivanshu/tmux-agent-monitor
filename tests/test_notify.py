@@ -1,4 +1,5 @@
 import fcntl
+import io
 import json
 import os
 import pty
@@ -6,8 +7,12 @@ import select
 import shutil
 import subprocess
 import termios
+import time
 import unittest
+from unittest.mock import patch
 
+from monitor import notify
+from monitor.tmux import Server, TmuxError
 from monitor.notify import MAX_INPUT, parse
 from tests.support import ROOT, Scratch
 
@@ -162,16 +167,47 @@ def submit(agent, event, session, turn, reason, *, top_level):
         self.assertEqual(len(self.calls.read_text().splitlines()), 5)
         self.assertEqual(json.loads(self.calls.read_text().splitlines()[0])[-1], "question")
 
+    def test_handoff_waits_for_submission(self) -> None:
+        self.s.start()
+        env = dict(self.output, TMUX=self.s.run("display", "-p", "#{socket_path},#{pid},0"), TMUX_PANE="%0")
+
+        def attempt_handoff(*args, **kwargs) -> None:
+            with self.assertRaises(TmuxError):
+                with Server.connect(deadline=time.monotonic() + 0.1).writer():
+                    self.fail("handoff overtook a hook")
+
+        with patch.dict(os.environ, env), patch("sys.argv", ["hook"]), patch("sys.stdin") as stdin, \
+                patch.object(notify, "emit") as emit, patch("monitor.report.submit", side_effect=attempt_handoff) as submit:
+            stdin.buffer = io.BytesIO(json.dumps(ASK).encode())
+            notify.main()
+            emit.assert_called_once()
+            submit.assert_called_once()
+
+    def test_silent_reporting_after_handoff(self) -> None:
+        self.s.start()
+        env = dict(self.output, TMUX=self.s.run("display", "-p", "#{socket_path},#{pid},0"), TMUX_PANE="%0")
+        self.s.run("set", "-s", "@agent-monitor-alert-owner", "monitor")
+        self.assertEqual(self.invoke([str(self.entry)], ASK, env), b"")
+        self.assertEqual(json.loads(self.calls.read_text())[-1], "permission")
+        self.s.cli("alerts", "restore-hooks")
+        self.assertIn(b"terminalSequence", self.invoke([str(self.entry)], ASK, env))
+
     def test_direct_controlling_tty(self) -> None:
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)
-        result = subprocess.run(
-            [str(self.entry)], input=json.dumps(ASK).encode(), capture_output=True,
+        with subprocess.Popen(
+            [str(self.entry)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env=self.s.env, start_new_session=True, pass_fds=(slave,),
-            preexec_fn=lambda: fcntl.ioctl(slave, termios.TIOCSCTTY, 0), check=True, timeout=3,
-        )
-        self.assertEqual((result.stdout, result.stderr), (b"", b""))
-        self.assertTrue(select.select([master], [], [], 1)[0])
-        self.assertEqual(os.read(master, 4096), CLAUDE_OSC)
+            preexec_fn=lambda: fcntl.ioctl(slave, termios.TIOCSCTTY, 0),
+        ) as child:
+            child.stdin.write(json.dumps(ASK).encode())
+            child.stdin.flush()
+            child.stdin.close()
+            child.stdin = None
+            # macOS can wait for the controlling tty to drain before allowing the child to exit.
+            self.assertTrue(select.select([master], [], [], 3)[0])
+            self.assertEqual(os.read(master, 4096), CLAUDE_OSC)
+            self.assertEqual(child.communicate(timeout=3), (b"", b""))
+            self.assertEqual(child.returncode, 0)
         self.assertEqual(json.loads(self.calls.read_text()), ["claude", "Notification", "", "", "permission"])

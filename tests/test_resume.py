@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 import unittest
 from pathlib import Path
@@ -32,6 +33,11 @@ for line in sys.stdin:
 
 
 class Fixture(unittest.TestCase):
+    def wait_for_shell(self) -> None:
+        # macOS runs /bin/sh as bash and tmux reports the underlying executable.
+        shells = ("sh", "bash") if sys.platform == "darwin" else ("sh",)
+        eventually(lambda: self.s.run("display", "-p", "#{pane_current_command}") in shells)
+
     def setUp(self) -> None:
         self.s = Scratch(socket_name="sock")
         self.addCleanup(self.s.close)
@@ -178,10 +184,11 @@ class Manual(Fixture):
             client.read_until(b"Saved chats")
             client.send(b"j" * index + b"\r")
             eventually(lambda: len(self.calls.read_text().splitlines()) == index + 1)
-            eventually(lambda: self.s.run("display", "-p", "#{pane_current_command}") == "sh")
+            self.wait_for_shell()
             self.assertNotIn((A, B)[index], self.s.run("display", "-p", "#{pane_start_command}"))
         self.assertEqual([json.loads(line) for line in self.calls.read_text().splitlines()],
-                         [["codex", "resume", A, str(cwd)], ["claude", "--resume", B, str(self.s.home)]])
+                         [["codex", "resume", A, str(cwd.resolve())],
+                          ["claude", "--resume", B, str(self.s.home.resolve())]])
         self.assertFalse((self.s.home / "BAD").exists())
 
     def test_missing_executable_directory_and_snapshot_return_to_shell(self) -> None:
@@ -197,7 +204,7 @@ class Manual(Fixture):
         for action in (lambda: exe.chmod(0o600), cwd.rmdir, resume.clear):
             action()
             self.s.run("new-window", resume.LAUNCH, snap.generation, "0")
-            eventually(lambda: self.s.run("display", "-p", "#{pane_current_command}") == "sh")
+            self.wait_for_shell()
             self.assertFalse(self.calls.read_text())
             exe.chmod(0o700)
 
@@ -380,7 +387,7 @@ class Protected(Fixture):
                 status = restore.restore(self.server, False)
             self.assertEqual(status, 17 if failure == "partial" else 0)
             self.assertEqual(calls, [Path("bash")])
-            eventually(lambda: self.s.run("display", "-p", "#{pane_current_command}") == "sh")
+            self.wait_for_shell()
             self.assertFalse(self.calls.read_text())
             if failure == "verify":
                 self.agent(pane=self.s.run("display", "-p", "#{pane_id}"))

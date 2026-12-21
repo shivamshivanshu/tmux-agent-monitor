@@ -1,0 +1,74 @@
+{
+  "v": 1,
+  "server": "0123456789abcdef01234567",
+  "seq": 3,
+  "waiting": 2,
+  "running": 1,
+  "unread": 1,
+  "oldest_running_s": 1,
+  "oldest_waiting_s": 3,
+  "oldest_unread_s": 5,
+  "total": 7,
+  "rows": [
+    {
+      "id": "f9282f7548d3d714e52758db",
+      "kind": "codex",
+      "phase": "waiting",
+      "unread": false,
+      "reason": null,
+      "elapsed_s": 3,
+      "notice_id": "2039cbf6adb2bfac7a59c228"
+    },
+    {
+      "id": "22de547b2d6303b58b676bfe",
+      "kind": "codex",
+      "phase": "waiting",
+      "unread": false,
+      "reason": "generic",
+      "elapsed_s": 0,
+      "notice_id": "03d5a69e3a1572b41723f17c"
+    },
+    {
+      "id": "d712d0e33e89c5b7d40b6fea",
+      "kind": "codex",
+      "phase": "idle",
+      "unread": true,
+      "reason": null,
+      "elapsed_s": 5,
+      "notice_id": "1bd53706a19485937da4647d"
+    },
+    {
+      "id": "e872a69b19b83d4295b39643",
+      "kind": "codex",
+      "phase": "working",
+      "unread": false,
+      "reason": null,
+      "elapsed_s": 1
+    },
+    {
+      "id": "69f05430d56f782790d4c053",
+      "kind": "codex",
+      "phase": "unknown",
+      "unread": false,
+      "reason": null,
+      "elapsed_s": 1
+    },
+    {
+      "id": "23e5bd2f3081846d2492c5eb",
+      "kind": "codex",
+      "phase": "idle",
+      "unread": false,
+      "reason": null,
+      "elapsed_s": 1
+    },
+    {
+      "id": "d4dbfd97f048f7283fa84326",
+      "kind": "codex",
+      "phase": "suspended",
+      "unread": false,
+      "reason": null,
+      "elapsed_s": 1
+    }
+  ],
+  "omitted": 0
+}

@@ -31,8 +31,8 @@ Reload your configuration and press **prefix + I** to install. Use
 
 [Copy the full Quickstart configuration](INSTALL.md#quickstart) for panel
 sizing, startup, key bindings and tmux-resurrect. The monitor works
-without agent hooks. Only the [optional hooks](#optional-agent-hooks) send
-desktop notifications.
+without agent hooks. Desktop notifications come from [optional hooks](#optional-agent-hooks)
+or an explicitly selected [monitor attachment](docs/wezterm.md#optional-alerts).
 
 ## Controls
 
@@ -212,9 +212,13 @@ can't attribute to a live agent and continues sampling the screen.
 To roll back to screen detection alone, disable the hook plugin or remove the
 corresponding user registrations, restart the agents and verify their hooks.
 Disable the old registration before switching between plugins. Disabling the
-tmux monitor alone leaves the agent hooks and their toasts active.
+tmux monitor alone leaves hook ownership unchanged. If you handed off alerts to the monitor, use `bin/agent-monitor alerts restore-hooks` to resume hook notifications.
 
-## Optional WezTerm feed
+## Agent feed v1
+
+[The shared JSON contract](docs/agent-feed-v1.md) defines server snapshots and reference fixtures for any client. The first transport delivers these snapshots to WezTerm.
+
+### Optional WezTerm feed
 
 From the plugin directory inside tmux, run `bin/agent-monitor wezterm summary`
 to send server-wide counts and ages to the current terminal. Use `detail`
@@ -223,7 +227,7 @@ reloading the monitor clears the opt-in.
 
 A separate WezTerm reader must consume the `TMUX_AGENT_DESK_V1` user variable
 to display the feed. Publishing leaves unread agents unchanged and sends no
-notifications. See the [wire format, privacy and delivery limits](docs/wezterm.md).
+notifications by default. For confirmed requests only, see [optional alerts](docs/wezterm.md#optional-alerts). See the [transport, privacy and delivery limits](docs/wezterm.md).
 
 ## Diagnostics and limits
 

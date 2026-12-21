@@ -95,16 +95,20 @@ def linux_tree(root: int) -> dict[int, Process]:
     return result
 
 
-def bsd_snapshot(timeout: float = 0.3) -> dict[int, Process]:
-    fmt = "pid=,ppid=,pgid=,tpgid=,tty=,state=,lstart=,ucomm=,args="
-    output = subprocess.run(["ps", "-ww", "-U", str(os.getuid()), "-o", fmt],
+def bsd_snapshot(timeout: float = 0.3, *, tty: str | None = None) -> dict[int, Process]:
+    uid = str(os.getuid())
+    # Darwin combines -U and -t by union. Filter the terminal selection by real UID below.
+    selection = ["-t", tty] if tty else ["-U", uid]
+    fmt = "ruid=,pid=,ppid=,pgid=,tpgid=,tty=,state=,lstart=,ucomm=,args="
+    output = subprocess.run(["ps", "-ww", *selection, "-o", fmt],
                             check=True, capture_output=True, env=dict(os.environ, LC_ALL="C"),
                             timeout=timeout).stdout.decode("utf-8", "replace")
     result = {}
     for line in output.splitlines():
-        fields = line.split(None, 12)
-        if len(fields) != 13:
+        fields = line.split(None, 13)
+        if len(fields) != 14 or fields[0] != uid:
             continue
+        fields = fields[1:]
         pid, parent, group, foreground, tty, state = fields[:6]
         proc = Process(int(pid), int(parent), int(group), tty, int(foreground),
                        state[0], " ".join(fields[6:11]), fields[11])
@@ -115,7 +119,7 @@ def bsd_snapshot(timeout: float = 0.3) -> dict[int, Process]:
 def snapshot(refs: list[PaneRef]) -> dict[int, Process]:
     if sys.platform == "darwin":
         try:
-            return bsd_snapshot()
+            return bsd_snapshot(tty=refs[0].tty if len(refs) == 1 else None)
         except OSError, subprocess.SubprocessError, ValueError:
             return {}
     result = {}
@@ -189,7 +193,7 @@ def identify(ref: PaneRef, processes: dict[int, Process]) -> Identity | Absent |
 
 
 def reporter(ref: PaneRef, kind: Kind, timeout: float) -> Identity | None:
-    processes = bsd_snapshot(timeout) if sys.platform == "darwin" else {}
+    processes = bsd_snapshot(timeout, tty=ref.tty) if sys.platform == "darwin" else {}
     pid = os.getppid()
     chain = {}
     for _ in range(32):

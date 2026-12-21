@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "server": "0123456789abcdef01234567",
+  "seq": 3,
+  "waiting": 2,
+  "running": 1,
+  "unread": 1,
+  "oldest_running_s": 1,
+  "oldest_waiting_s": 3,
+  "oldest_unread_s": 5
+}

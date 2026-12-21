@@ -1,12 +1,16 @@
 """Opt-in snapshots for individual tmux client terminals."""
 
 import base64
+import fcntl
 import hashlib
 import os
 import re
 import secrets
 import shlex
 import stat
+import struct
+import sys
+import termios
 import time
 from dataclasses import dataclass, replace
 
@@ -17,6 +21,7 @@ from .tmux import Server, TmuxError
 PREFIX = b"\033]1337;SetUserVar=TMUX_AGENT_DESK_V1="
 CLEAR = PREFIX + b"\a"
 MAX_VALUE = 3072
+DARWIN_TTY_CAPACITY = 1024
 MAX_ROWS = 12
 MAX_SEQ = 2**53 - 1
 
@@ -30,13 +35,17 @@ def digest(value: object) -> str:
     return hashlib.sha256(codec.compact_json(value)).hexdigest()[:24]
 
 
+def notice_id(server_id: str, row: Row) -> str:
+    return digest((server_id, row.key, row.state.mark, row.state.since))
+
+
 def signature(rows: list[Row]) -> str:
     return digest(sorted((r.key, r.state.kind, r.state.phase, r.state.since, r.state.unread, reason(r))
                          for r in rows))
 
 
 def frames(rows: list[Row], server_id: str, seq: int, now: float, *,
-           include_detail: bool = True) -> dict[str, bytes]:
+           include_detail: bool = True, max_frame: int | None = None) -> dict[str, bytes]:
     def elapsed(row: Row) -> int:
         return min(2**31 - 1, max(0, int(now - row.state.since)))
 
@@ -44,19 +53,32 @@ def frames(rows: list[Row], server_id: str, seq: int, now: float, *,
         return base64.b64encode(codec.compact_json(payload))
 
     waiting = [elapsed(r) for r in rows if r.state.mark == "W"]
+    running = [elapsed(r) for r in rows if r.state.mark == "R"]
     unread = [elapsed(r) for r in rows if r.state.mark == "D"]
     counts = dict(v=1, server=server_id, seq=seq, waiting=len(waiting),
-                  running=sum(r.state.mark == "R" for r in rows), unread=len(unread),
+                  running=len(running), unread=len(unread), oldest_running_s=max(running, default=None),
                   oldest_waiting_s=max(waiting, default=None), oldest_unread_s=max(unread, default=None))
     summary = PREFIX + value(counts) + b"\a"
     if not include_detail:
         return {"summary": summary}
 
-    items = [dict(id=digest((server_id, r.key)), kind=r.state.kind.value, phase=r.state.phase.value,
-                  unread=r.state.mark == "D", reason=reason(r), elapsed_s=elapsed(r))
-             for r in sorted(rows, key=navigate.priority)[:MAX_ROWS]]
-    detail = value(dict(counts, total=len(rows), rows=items, omitted=len(rows) - len(items)))
-    return {"summary": summary, "detail": PREFIX + detail + b"\a" if len(detail) <= MAX_VALUE else summary}
+    items = []
+    for row in sorted(rows, key=navigate.priority)[:MAX_ROWS]:
+        state = row.state
+        item = dict(id=digest((server_id, row.key)), kind=state.kind.value, phase=state.phase.value,
+                    unread=state.mark == "D", reason=reason(row), elapsed_s=elapsed(row))
+        if state.mark in ("W", "D"):
+            item["notice_id"] = notice_id(server_id, row)
+        items.append(item)
+    limit = min(MAX_VALUE, max_frame - len(CLEAR)) if max_frame is not None else MAX_VALUE
+    while True:
+        detail = value(dict(counts, total=len(rows), rows=items, omitted=len(rows) - len(items)))
+        if len(detail) <= limit:
+            break
+        if len(items) <= 1:
+            return {"summary": summary, "detail": summary}
+        items.pop()
+    return {"summary": summary, "detail": PREFIX + detail + b"\a"}
 
 
 MAX_CLIENTS = 8
@@ -81,6 +103,7 @@ class Attachment:
     client: str
     device: str
     pending: bool = False
+    alerts: bool = False
 
     @property
     def tty(self) -> str:
@@ -97,7 +120,7 @@ class Feed:
 
     def token(self, epoch: str) -> str:
         return " ".join((epoch, self.server_id, str(self.seq), str(self.ticks), self.signature,
-                         *(f"{a.mode},{a.client},{a.device},{int(a.pending)}" for a in self.clients)))
+                         *(f"{a.mode},{a.client},{a.device},{int(a.pending)}{'+' if a.alerts else ''}" for a in self.clients)))
 
 
 def load(server: Server) -> Feed:
@@ -117,12 +140,13 @@ def parse_feed(token: str, expected_epoch: str) -> Feed:
     clients = []
     for item in entries:
         if not re.fullmatch(r"(summary|detail|writing)," + CLIENT.pattern
-                            + r",[0-9]{1,20}(:[0-9]{1,20}){3},[01]", item):
+                            + r",[0-9]{1,20}(:[0-9]{1,20}){3},[01]\+?", item):
             raise error
         mode, client, identity, pending = item.split(",")
-        clients.append(Attachment(mode, client, identity, pending == "1"))
+        clients.append(Attachment(mode, client, identity, pending.startswith("1"), pending.endswith("+")))
     feed = Feed(sid, int(seq), int(ticks), signature, tuple(clients))
-    if feed.token(epoch) != token or len({c.tty for c in clients}) != len(clients):
+    if (feed.token(epoch) != token or len({c.tty for c in clients}) != len(clients)
+            or sum(c.alerts for c in clients) > 1):
         raise error
     # An interrupted write may have left an unterminated OSC on this terminal.
     return replace(feed, clients=tuple(a for a in clients if a.mode != "writing"))
@@ -172,8 +196,13 @@ def write_frame(server: Server, reserved: Feed, entry: Attachment, frame: bytes)
             check = "#{&&:" + server.guard + "," + ENABLED + "}"
             reply = server.call(*CLIENTS, ";", "display", "-p", check, ";", "show", "-sqv", OPTION)
             clients, _, token = reply.partition("\n1\n")
-            if token == reserved.token(server.epoch) and clients.splitlines().count(entry.client) == 1:
-                return os.write(fd, frame)
+            if token != reserved.token(server.epoch) or clients.splitlines().count(entry.client) != 1:
+                return 0
+            if sys.platform == "darwin":
+                queued, = struct.unpack("i", fcntl.ioctl(fd, termios.TIOCOUTQ, bytes(4)))
+                if queued + len(frame) > DARWIN_TTY_CAPACITY:
+                    return 0
+            return os.write(fd, frame)
         finally:
             try:
                 os.close(fd)
@@ -195,11 +224,15 @@ def clear(server: Server) -> None:
         pass
 
 
+def client_prefix(client: inventory.Client) -> str:
+    return f"{client.name}:{client.pid}:{client.created}:"
+
+
 def configure(server: Server, mode: str, name: str | None) -> str:
     client = navigate.resolve(server, name)
     with server.writer():
         navigate.verify_client(server, client)
-        prefix = f"{client.name}:{client.pid}:{client.created}:"
+        prefix = client_prefix(client)
         matches = [c for c in server.call(*CLIENTS).splitlines() if c.startswith(prefix) and CLIENT.fullmatch(c)]
         if len(matches) != 1:
             raise TmuxError("client changed or unsafe terminal")
@@ -210,6 +243,8 @@ def configure(server: Server, mode: str, name: str | None) -> str:
         prior = next((a for a in current if a.client == identity), None)
         if prior and prior.mode == mode and server.call("display", "-p", ENABLED) == "1":
             return mode + " queued" if prior.pending or feed.signature == "-" else mode
+        if prior:
+            selected = replace(selected, alerts=prior.alerts)
         others = tuple(a for a in current if a.tty != tty)
         short = False
         if prior and (mode == "off" or (prior.mode == "detail" and mode == "summary")):
@@ -278,7 +313,8 @@ def publish(server: Server, period: int) -> set[str]:
         feed = replace(feed, seq=feed.seq + 1, signature="-")
         save(bounded, feed)
         output = frames(rows, feed.server_id, feed.seq, time.time(),
-                        include_detail=any(a.mode == "detail" for a in recipients))
+                        include_detail=any(a.mode == "detail" for a in recipients),
+                        max_frame=DARWIN_TTY_CAPACITY if sys.platform == "darwin" else None)
         for entry in recipients:
             frame = output[entry.mode]
             written = deliver(bounded, feed, entry, frame)

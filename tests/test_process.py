@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from monitor.inventory import read
 from monitor.model import Absent, Alias, Identity, Kind, PaneRef, Unknown
-from monitor.process import Process, candidates_by_root, identify, parse_stat, recognize, snapshot
+from monitor.process import Process, bsd_snapshot, candidates_by_root, identify, parse_stat, recognize, snapshot
 from monitor.tmux import Server
 from tests.support import TmuxTest
 
@@ -15,6 +15,25 @@ class ProcessTest(TestCase):
     def test_parentheses(self) -> None:
         line = "31 (x ) ( a) R 22 33 33 123 33 " + "0 " * 13 + "444 0"
         self.assertEqual(parse_stat(line), Process(31, 22, 33, "123", 33, "R", "444", "x ) ( a"))
+
+    @patch.object(sys, "platform", "darwin")
+    def test_framework_python_script(self) -> None:
+        proc = Process(1, 0, 1, "ttys001", 1, "S", "100", "Python")
+        args = ["/opt/Python.app/Contents/MacOS/Python", "/example/codex"]
+        self.assertEqual(recognize(proc, args).kind, Kind.CODEX)
+        self.assertIsNone(recognize(replace(proc, name="PythonHelper"), args).kind)
+        self.assertIsNone(recognize(proc, [args[0], "-c", args[1]]).kind)
+
+    def test_reporter_snapshot_limits_terminal_and_uid(self) -> None:
+        uid = os.getuid()
+        line = " 11 10 11 11 ttys004 S Tue Dec 22 00:00:00 2026 codex codex"
+        data = f"{uid}{line}\n{uid + 1}{line.replace('11', '12')}\n"
+        with patch("monitor.process.subprocess.run") as run:
+            run.return_value.stdout = data.encode()
+            owners = bsd_snapshot(tty="/dev/ttys004")
+        self.assertEqual(run.call_args.args[0][2:4], ["-t", "/dev/ttys004"])
+        self.assertEqual(list(owners), [11])
+        self.assertEqual(owners[11].kind, Kind.CODEX)
 
     def test_exact_match_and_ancestry(self) -> None:
         tty = "null" if sys.platform == "darwin" else str(os.stat("/dev/null").st_rdev)
@@ -44,7 +63,7 @@ class ProcessTest(TestCase):
 
     def test_macos_framework_python_scripts(self) -> None:
         ref = PaneRef("%0", (), 0, "/dev/ttys003", 10, 80, 24, False, 0)
-        prefix = b"10 1 10 10 ttys003 S+ Mon Dec 21 21:00:00 2026 Python "
+        prefix = str(os.getuid()).encode() + b" 10 1 10 10 ttys003 S+ Mon Dec 21 21:00:00 2026 Python "
         exe = b"/Library/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Contents/MacOS/Python "
         with patch.object(sys, "platform", "darwin"), patch("monitor.process.subprocess.run") as ps:
             for script, expected in [(b"claude.js", Kind.CLAUDE), (b"codex", Kind.CODEX)]:

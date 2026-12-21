@@ -4,12 +4,15 @@ import json
 import os
 import re
 import sys
+import time
+from contextlib import ExitStack
 from dataclasses import dataclass
 
 from .agents import AGENTS
 from .model import Event, Kind, WaitReason
 from .tmux import Server, TmuxError, inherited
 
+ALERT_OWNER = "@agent-monitor-alert-owner"
 MAX_INPUT = 1 << 20
 MAX_TOAST = 512
 STATES = {"capture": ("SessionStart",), "busy": (Event.PROMPT, Event.TOOL), "done": (Event.STOP,), "clear": (Event.END,)}
@@ -119,9 +122,19 @@ def main() -> None:
     hook = parse(sys.argv[1:], sys.stdin.buffer.read(MAX_INPUT + 1))
     if hook is None:
         return
-    if hook.toast:
-        emit(hook.toast)
-    if hook.event:
-        from .report import submit
+    with ExitStack() as locks:
+        if hook.toast:
+            try:
+                if os.environ.get("TMUX"):
+                    server = Server.connect(deadline=time.monotonic() + 1)
+                    locks.enter_context(server.writer())
+                    if not server.call("show", "-sqv", ALERT_OWNER):
+                        emit(hook.toast)
+                else:
+                    emit(hook.toast)
+            except TmuxError, OSError, ValueError:
+                pass
+        if hook.event:
+            from .report import submit
 
-        submit(hook.agent, hook.event, hook.session, hook.turn, hook.reason, top_level=hook.top_level)
+            submit(hook.agent, hook.event, hook.session, hook.turn, hook.reason, top_level=hook.top_level)

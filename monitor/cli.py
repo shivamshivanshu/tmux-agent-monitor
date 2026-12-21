@@ -25,6 +25,11 @@ def arguments() -> argparse.Namespace:
     feed = commands.add_parser("wezterm")
     feed.add_argument("mode", choices=["summary", "detail", "off"])
     feed.add_argument("--client")
+    alerts = commands.add_parser("alerts")
+    alerts.add_argument("action", choices=["on", "off", "restore-hooks"])
+    alerts.add_argument("--client")
+    alerts.add_argument("--confirm-hooks", action="store_true",
+                        help="only updated monitor hooks or no hooks send notifications")
     scan = commands.add_parser("scan")
     scan.add_argument("trigger", nargs="?", default="manual", help=argparse.SUPPRESS,
                       choices=["manual", "bootstrap", "periodic", "follow", "event"])
@@ -105,6 +110,9 @@ def main() -> int:
                     install.clean(server, False)
             else:
                 print(install.doctor(server))
+        elif args.command == "alerts":
+            from .alerts import configure
+            print(configure(server, args.action, args.client, args.confirm_hooks))
         elif not server.epoch:
             raise TmuxError("run agent-monitor install first")
         elif args.command == "resume":
