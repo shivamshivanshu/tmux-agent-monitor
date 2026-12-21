@@ -6,7 +6,7 @@ from monitor import alerts, scan, schedule, wezterm
 from monitor.model import Phase, Row
 from monitor.notify import ALERT_OWNER
 from monitor.tmux import Server, TmuxError
-from tests.support import TmuxTest, WAIT, WORK, eventually
+from tests.support import TmuxTest, WAIT, WORK
 from tests.test_wezterm_publisher import SERVER_ID, row
 
 OSC = b"\x1b]9;"
@@ -74,7 +74,7 @@ class AlertTest(TmuxTest):
         with self.server.writer():
             scan.reconcile(self.server, "manual")
         self.s.cli("wezterm", "summary", "--client", self.client.name)
-        self.client.read()
+        self.client.read_until(wezterm.PREFIX)
 
     def fire(self, now: int) -> bytes:
         with patch.object(schedule, "arm"), patch.object(schedule, "watch"), patch("time.time", return_value=now):
@@ -83,7 +83,7 @@ class AlertTest(TmuxTest):
 
     def show(self, text: str) -> None:
         self.frame.write_text(text)
-        eventually(lambda: text.splitlines()[0] in self.s.run("capture-pane", "-pt", "%1"))
+        self.s.capture_until("%1", text.splitlines()[0])
 
     def prepare(self) -> None:
         self.s.cli("alerts", "on", "--confirm-hooks", "--client", self.client.name)
@@ -107,6 +107,14 @@ class AlertTest(TmuxTest):
         self.s.cli("wezterm", "summary", "--client", self.client.name)
         self.assertFalse(any(a.alerts for a in wezterm.load(self.server).clients))
         self.assertEqual(self.s.run("show", "-sqv", ALERT_OWNER), "monitor")
+
+    def test_confirmation_requires_a_settled_snapshot(self) -> None:
+        with self.server.writer():
+            due = wezterm.snapshot(self.server)
+            self.assertEqual(len(due), 1)
+            self.assertEqual(alerts.confirm(self.server, due), due)
+            self.s.run("set", "-s", "@am_scan_clean", "0")
+            self.assertEqual(alerts.confirm(self.server, due), [])
 
     def test_stale_commit_and_auto_approval(self) -> None:
         self.prepare()

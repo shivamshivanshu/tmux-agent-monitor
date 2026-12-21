@@ -4,7 +4,7 @@ import re
 import time
 from dataclasses import replace
 
-from . import inventory, navigate, process, reduce, scan, wezterm
+from . import navigate, process, reduce, scan, wezterm
 from .model import Evidence, Identity, Phase, Row, WaitReason
 from .notify import ALERT_OWNER
 from .tmux import Server, TmuxError
@@ -98,14 +98,17 @@ def advance(prior: Watch | None, rows: list[Row], server_id: str, now: int) -> t
 
 
 def confirm(server: Server, due: list[Row]) -> list[Row]:
-    fresh = {ref.pane: ref for ref in inventory.read(server)}
-    owners = process.snapshot([r.ref for r in due])
+    rows = wezterm.snapshot(server)
+    if not rows:
+        return []
+    fresh = {r.ref.pane: r.ref for r in rows}
+    owners = process.candidates_by_root([r.ref for r in due])
     confirmed = []
     for row in due:
         ref = fresh.get(row.ref.pane)
-        if not ref or ref.dead or ref.inbox or ref.record != row.ref.record or ref.root != row.ref.root:
+        if not ref or ref.inbox or ref.record != row.ref.record or ref.root != row.ref.root:
             continue
-        owner = process.identify(ref, owners)
+        owner = process.identify(ref, owners[ref.root])
         if (isinstance(owner, Identity) and owner.fingerprint == row.state.fingerprint
                 and scan.observe(server, ref, owner) == Evidence(Phase.WAITING, row.state.rule)):
             confirmed.append(row)

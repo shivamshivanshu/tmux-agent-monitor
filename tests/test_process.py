@@ -16,14 +16,6 @@ class ProcessTest(TestCase):
         line = "31 (x ) ( a) R 22 33 33 123 33 " + "0 " * 13 + "444 0"
         self.assertEqual(parse_stat(line), Process(31, 22, 33, "123", 33, "R", "444", "x ) ( a"))
 
-    @patch.object(sys, "platform", "darwin")
-    def test_framework_python_script(self) -> None:
-        proc = Process(1, 0, 1, "ttys001", 1, "S", "100", "Python")
-        args = ["/opt/Python.app/Contents/MacOS/Python", "/example/codex"]
-        self.assertEqual(recognize(proc, args).kind, Kind.CODEX)
-        self.assertIsNone(recognize(replace(proc, name="PythonHelper"), args).kind)
-        self.assertIsNone(recognize(proc, [args[0], "-c", args[1]]).kind)
-
     def test_reporter_snapshot_limits_terminal_and_uid(self) -> None:
         uid = os.getuid()
         line = " 11 10 11 11 ttys004 S Tue Dec 22 00:00:00 2026 codex codex"
@@ -74,6 +66,8 @@ class ProcessTest(TestCase):
             for args in (b"-c claude", b"other.py codex", b"claude -p", b"codex exec"):
                 ps.return_value.stdout = prefix + exe + args + b"\n"
                 self.assertIsInstance(identify(ref, snapshot([ref])), Absent)
+            ps.return_value.stdout = prefix.replace(b"Python", b"PythonHelper") + exe + b"/tmp/codex\n"
+            self.assertIsInstance(identify(ref, snapshot([ref])), Absent)
 
     def test_candidates_keep_ancestors_on_the_same_tty(self) -> None:
         tty = "null" if sys.platform == "darwin" else str(os.stat("/dev/null").st_rdev)

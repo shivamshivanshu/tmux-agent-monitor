@@ -67,7 +67,7 @@ def frames(rows: list[Row], server_id: str, seq: int, now: float, *,
         state = row.state
         item = dict(id=digest((server_id, row.key)), kind=state.kind.value, phase=state.phase.value,
                     unread=state.mark == "D", reason=reason(row), elapsed_s=elapsed(row))
-        if state.mark in ("W", "D"):
+        if state.needs_attention:
             item["notice_id"] = notice_id(server_id, row)
         items.append(item)
     limit = min(MAX_VALUE, max_frame - len(CLEAR)) if max_frame is not None else MAX_VALUE
