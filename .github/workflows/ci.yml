@@ -52,8 +52,10 @@ jobs:
       - name: Prepare integration fixtures
         run: |
           git clone --depth=1 https://github.com/tmux-plugins/tpm.git "$HOME/.tmux/plugins/tpm"
-          git clone --depth=1 https://github.com/tmux-plugins/tmux-resurrect.git "$RUNNER_TEMP/resurrect"
-          echo "AM_RESURRECT_PLUGIN=$RUNNER_TEMP/resurrect" >> "$GITHUB_ENV"
+          git clone --depth=1 https://github.com/tmux-plugins/tmux-resurrect.git "$RUNNER_TEMP/tmux-resurrect"
+          git clone --depth=1 https://github.com/tmux-plugins/tmux-continuum.git "$RUNNER_TEMP/tmux-continuum"
+          echo "AM_RESURRECT_PLUGIN=$RUNNER_TEMP/tmux-resurrect" >> "$GITHUB_ENV"
+          echo "AM_CONTINUUM_PLUGIN=$RUNNER_TEMP/tmux-continuum" >> "$GITHUB_ENV"
       - name: Exercise the selected tmux
         run: |
           test "$(tmux -V)" = 'tmux ${{ matrix.tmux }}'

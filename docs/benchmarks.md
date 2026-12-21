@@ -2,10 +2,34 @@
 
 Benchmark cases compare unloaded and loaded intervals on the same scratch server.
 The default includes interactive popup trials. Use `--scan-only` to isolate scans.
-Linux core-seconds include tmux and reaped children. The timing samples are
+Linux core-seconds include tmux, live monitor jobs and reaped children. The timing samples are
 median/p95 seconds. UI examples are synthetic, informed by Claude 2.1.353 and
 Codex 0.179.0 strings. Verify real prompt shapes on each host before relying
 on the queue. There is no remote integration.
+
+## Session sidebar release
+
+Measured on Linux, tmux 3.8a, Python 3.9, using the same 24-pane mixed
+and idle cases as above, 60 seconds unloaded then at least 60 seconds
+loaded. The sidebar and picker were closed. The new measurement counts
+the live scan worker and its subprocesses as well as tmux and reaped
+children. Pane workloads are excluded. The host was shared, with no CPU
+pinning or frequency controls. Treat these as local measurements.
+
+| Workload | Original CPU | New CPU | WAIT p95 | DONE p95 | Worker launches |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle, noisy build | 1.42% | 0.52% | — | — | 1 |
+| Six agents, two streaming | 12.90% | 5.50% | 0.344 s | 1.499 s | 1 |
+
+CPU is the additional share of one core. The original scanner launched
+69 times in the mixed run. The new scanner keeps one Python interpreter
+warm and reads pane and client metadata in a single tmux command.
+
+Both workloads had zero timeouts. Mixed detection medians were 0.302 s for
+WAIT and 1.493 s for DONE, with 20 samples each. Idle meets the 1% target.
+Mixed CPU remains above the 5% target. These runs measure background scanning
+before the final save-visibility and picker cleanup changes, with no saves or
+popup interactions.
 
 ## Measurements on Rocky Linux 9.5 before the optional hooks
 

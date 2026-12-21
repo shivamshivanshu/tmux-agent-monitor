@@ -23,14 +23,19 @@ class ColdStartTest(unittest.TestCase):
         plugins.mkdir(parents=True)
         (plugins / "tmux-agent-monitor").symlink_to(ROOT)
         (plugins / "tpm").symlink_to(Path.home() / ".tmux/plugins/tpm")
-        config.write_text("set -g prefix C-a\nset -g @continuum-restore off\n"
-                          "set -g @plugin 'local/tmux-agent-monitor'\n"
+        quickstart = (ROOT / "INSTALL.md").read_text().split("```tmux\n", 1)[1].split("```", 1)[0]
+        config.write_text("set -g prefix C-a\n" + quickstart +
                           "run-shell '~/.config/tmux/plugins/tpm/tpm'\n")
         s.start(config=str(config))
         eventually(lambda: s.run("show", "-sqv", "@am_last_scan"))
         s.agent("codex", WAIT)
         eventually(lambda: s.run("display", "-p", "#{@am_mark}") == "W")
         self.assertEqual(s.run("show", "-gv", "prefix"), "C-a")
+        client = s.attach()
+        client.send(b"\x01B")
+        eventually(lambda: s.run("display", "-p", "#{window_panes}") == "2")
+        self.assertEqual(s.run("display", "-p", "#{pane_id}"), "%0")
+        self.assertEqual(s.run("display", "-p", "-t", "%1", "#{pane_width}:#{pane_at_right}"), "34:1")
         self.assertFalse((s.home / ".codex").exists())
         self.assertFalse((s.home / ".claude").exists())
         s.cli("disable")

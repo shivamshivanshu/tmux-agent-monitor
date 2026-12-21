@@ -1,7 +1,7 @@
 # tmux-agent-monitor
 
 Find Claude Code and Codex panes across sessions on one tmux server. Press **prefix + B**
-to see the agents in a right-side popup, or **prefix + A** to jump to the
+to see the agent list, or **prefix + A** to jump to the
 next one that needs attention.
 
 The monitor uses the same per-pane state for the picker and the colored
@@ -17,57 +17,26 @@ matching row below determines its color.
 
 DONE tells you a turn ended. Check the agent's output for success or failure.
 
-## Installation
+## Quickstart
 
-Requires tmux **3.7 or later** on the server and Python **3.9 or later** on
-PATH, including curses for the picker and sidebar. The monitor reads foreground processes and
-visible terminal controls. It works without agent hooks or a separate daemon.
-Only the [optional hooks](#optional-agent-hooks) send desktop notifications.
-
-### Try it in a running session
-
-From inside tmux, run these commands at the root of the checkout.
-
-```sh
-./agent-monitor.tmux
-bin/agent-monitor doctor
-bin/agent-monitor list
-```
-
-Press your tmux prefix, then uppercase **B**. Close the popup with **q**.
-If you use the default tmux prefix, the full shortcut is **Ctrl-B**, then **B**.
-
-### Start automatically
-
-Choose one startup method.
-
-**With TPM**, replace `OWNER` with the GitHub account that hosts your copy.
-Put this line before TPM starts in `~/.tmux.conf`, reload the file and press
-your prefix followed by uppercase **I** to install.
+With [TPM](https://github.com/tmux-plugins/tpm), put this before TPM starts
+in your tmux configuration.
 
 ```tmux
-set -g @plugin 'OWNER/tmux-agent-monitor'
+# -----BEGIN----- tmux-agent-monitor
+set -g @plugin 'shivamshivanshu/tmux-agent-monitor'
+set -g @agent-monitor-side-mode 'session'
+set -g @agent-monitor-side-position 'right'
+# -----END----- tmux-agent-monitor
 ```
 
-**With a local checkout**, clone or symlink the repository at
-`~/.tmux/plugins/tmux-agent-monitor` and add this line to `~/.tmux.conf`.
-If you also use TPM, place it after TPM starts.
+Reload your configuration, press **prefix + I** to install, then **prefix + B**
+to toggle the sidebar. Requires tmux 3.7+ and Python 3.9+ with curses.
 
-```tmux
-run-shell -b '"$HOME/.tmux/plugins/tmux-agent-monitor/agent-monitor.tmux"'
-```
-
-Background startup lets tmux create the first pane before the monitor probes
-for output generation support. If `doctor` reports polling on tmux 3.8 or
-later, rerun `./agent-monitor.tmux` from the checkout inside an existing pane.
-
-### Uninstall
-
-Remove the startup entry and run `bin/agent-monitor disable` from the
-checkout inside the target server before deleting it. This removes the
-monitor's tmux hooks, bindings, labels, return locations, pane records and
-status decorations. Sessions and agents keep running. If you installed agent
-hooks, disable those separately before removing the checkout.
+[Copy the full Quickstart configuration](INSTALL.md#quickstart) for panel
+sizing, startup, key bindings, colors and tmux-resurrect. The monitor works
+without agent hooks. Only the [optional hooks](#optional-agent-hooks) send
+desktop notifications.
 
 ## Controls
 
@@ -76,14 +45,20 @@ Use your existing tmux prefix, followed by one uppercase key.
 | Key | Action | Setting suffix |
 | --- | --- | --- |
 | A | Cycle oldest waiting requests, then unseen completions | attention |
-| B | Toggle the right-side panel, including during filtering | side |
+| B | Toggle the panel, including during filtering | side |
 | G | Open the wide picker | picker |
 | J / K | Next / previous agent by stable ID | next / previous |
 | V | Preview the last 20 visible rows, starting with another agent | peek |
 | Q | Return to the pane where the chain of jumps started | back |
 | N | Name the current agent, blank to reset | label |
 
-In either list, use j/k or arrows, Enter to jump, / to filter, Tab to group by
+In either list, press **a** to toggle the **WAIT + DONE** filter. It works
+with text search and session grouping. A selected WAIT row shows whether the
+agent needs approval, permission or an answer when the request is identifiable.
+A selected UNKNOWN row gives the reason detection failed. The list also shows
+time in the current state and adds session IDs to distinguish duplicate rows.
+
+Use j/k or arrows, Enter to jump, / to search, Tab to group by
 session, v to preview, n to name and ? for help. Escape or q dismisses in
 command mode. The side popup owns keyboard input while open. Ctrl-letter and
 single-character prefixes support the repeat-to-close chord. Preview refreshes
@@ -104,8 +79,8 @@ The default setting is `popup`.
 set -g @agent-monitor-side-mode session
 ```
 
-Each session starts with its sidebar off. Opening it adds a 34-column pane on
-the right and leaves focus on your work. The pane follows the session's active
+With the default settings, each session starts with its sidebar off.
+Opening it adds a 34-column pane on the right and leaves focus on your work. The pane follows the session's active
 window. Use normal pane navigation to enter it. When multiple interactive
 clients select the sidebar, it ignores typing until only one selects it.
 Enter jumps to an agent without turning off the sidebar. A jump from the
@@ -117,11 +92,12 @@ Toggle it off from any pane with **prefix + B**, or press q or Escape at the
 top of the list. Killing the pane also turns it off. Reloading in session mode
 keeps the toggle. Switching back to `popup` or disabling the monitor clears it.
 
-The sidebar hides while detached, zoomed, narrower than 115 columns, linked
+The sidebar hides while detached, zoomed, too narrow, linked
 to another session, or using synchronized panes. It returns on a safe window
 after the next scan. Splitting resizes applications and can redraw them. The
 monitor restores the previous layout when the pane geometry is unchanged.
-Layout savers see a real pane, so turn the sidebar off before taking snapshots.
+Enable [tmux-resurrect integration](INSTALL.md#saving-layouts) to omit the
+panel from manual and automatic saves.
 
 When the sidebar is the only other pane, zoom keeps it hidden behind your
 work. Removing it leaves one pane, which tmux cannot keep zoomed. Switching
@@ -133,17 +109,23 @@ therefore clear zoom in this case.
 The status line shows server-wide counts for waiting (W), unseen completions
 (D) and running (R) when space permits.
 
-Place settings before startup, then reload. All are global session options.
+Set these global options before TPM starts and reload. With default sizing,
+the window needs 115 columns for the sidebar, border and work panes.
 
-```tmux
-set -g @agent-monitor-style auto
-set -g @agent-monitor-summary on
-set -g @agent-monitor-key-side B
-set -g @agent-monitor-key-peek none
-set -g @agent-monitor-diagnostics off
-```
+| Option | Default | Values |
+| --- | --- | --- |
+| `@agent-monitor-side-mode` | `popup` | `popup` or `session` |
+| `@agent-monitor-side-position` | `right` | `left` or `right` for either side view |
+| `@agent-monitor-side-width` | `34` | 20–120 columns, session mode |
+| `@agent-monitor-min-work-width` | `80` | 20–500 work columns, session mode |
+| `@agent-monitor-side-start` | `off` | `on` opens the sidebar in sessions without a prior choice |
+| `@agent-monitor-resurrect` | `off` | `on` hides the sidebar for supported saves |
+| `@agent-monitor-style` | `auto` | `auto`, `strip` or `off` |
+| `@agent-monitor-summary` | `on` | `off` hides server counts |
+| `@agent-monitor-diagnostics` | `off` | `on` enables scan counters |
 
-Key suffixes are in the table. Choose A–Z except M, or `none`. Occupied keys
+Set `@agent-monitor-key-<suffix>` to change a key, for example
+`set -g @agent-monitor-key-side X`. Key suffixes are in the table. Choose A–Z except M, or `none`. Occupied keys
 are skipped. Check `doctor` for conflicts. Style `auto` replaces the exact
 legacy Gruvbox suffix, skips unfamiliar legacy references and otherwise
 appends a strip. Style `strip` forces the strip. Style `off` disables both
@@ -202,6 +184,13 @@ tmux monitor alone leaves the agent hooks and their toasts active.
 
 ## Diagnostics and limits
 
+From the plugin directory, `bin/agent-monitor doctor` checks live bindings,
+hooks, session monitor registrations and the last scan. A missing or stale
+watcher calls for a reload. Run `bin/agent-monitor doctor --probe` to test
+the binary on PATH in a disposable server without loading your config.
+It checks capture, split geometry, focus, hook delivery and the selected
+scanner backend. A working polling fallback passes.
+
 ```sh
 bin/agent-monitor list --json
 bin/agent-monitor explain %1 --json
@@ -216,8 +205,10 @@ rule provenance. It excludes labels, paths, prompts and titles. To see opt-in
 aggregate counters use `tmux show-options -s | grep '^@am_'` locally. Avoid
 sharing raw tmux options, which include configuration and encoded metadata.
 
-3.8+ uses session monitor hooks and a 10-second recovery pass. The fallback
-polls every two seconds. Run `scan` for immediate reconciliation and reload
+One local worker per server handles scans and exits on disable or server
+shutdown. A tmux timer restarts a lost worker. When tmux provides monitor
+hooks and output generations, the monitor uses events and a 10-second
+recovery pass. The fallback polls every two seconds. Run `scan` for immediate reconciliation and reload
 if doctor shows a missing heartbeat. Sampling can miss short prompts, hidden
 processes, renamed binaries, nested terminals and opaque wrappers. The monitor checks for the exact
 process names `claude` and `codex` and their supported script launchers. Capture is bounded to 64 KiB, with no history
@@ -237,7 +228,10 @@ python3 -m unittest discover -s tests -t .
 ```
 
 Tests use disposable home directories, tmux sockets, simulated agents and
-real terminal devices. The TPM test skips when `~/.tmux/plugins/tpm` is absent.
+real terminal devices. The TPM test exercises the [Quickstart](INSTALL.md#quickstart) when
+`~/.tmux/plugins/tpm` is installed. Set `AM_RESURRECT_PLUGIN` and
+`AM_CONTINUUM_PLUGIN` to the respective checkout directories to run the real
+save and restore tests. CI exercises tmux 3.7b, 3.8 and 3.8a on Linux and macOS.
 
 See [benchmarks](docs/benchmarks.md) for the measurement procedure, timings
 and CPU overhead. The scanner uses procfs on Linux and system ps on macOS.
