@@ -112,10 +112,10 @@ def owned_hooks(server: Server, slots: dict[str, list[str]], epoch: str) -> list
 def unhook(server: Server, data: dict) -> None:
     for scope, name in owned_hooks(server, data.get("hooks", {}), data["epoch"]):
         server.publish(shlex.join(["set-hook", scope + "u", name]))
-    sessions = server.call(*schedule.SESSIONS)
-    for line in sessions.splitlines():
+    expected = schedule.dispatch(replace(server, epoch=data["epoch"]), True)
+    for line in server.call(*schedule.SESSIONS).splitlines():
         sid, _, command = line.partition(" ")
-        if command and data.get("epoch") in command:
+        if command == expected:
             server.publish(f"set-hook -u -t '{sid}' -B @am_watch", f"set -u -t '{sid}' @am_watch")
 
 
@@ -247,20 +247,24 @@ def install(original: Server) -> None:
         server.publish(schedule.launch(server))
 
 
-def missing_monitors(server: Server, sessions: list[str]) -> list[str]:
+def monitor_issues(server: Server, sessions: list[str]) -> list[str]:
     expected = schedule.dispatch(server, True)
-    missing = []
+    issues = []
     for sid in sessions:
         try:
+            command = server.call("show", "-qv", "-t", sid, "@am_watch")
+            if command and command != expected:
+                issues.append(f"conflicting @am_watch on {sid}, resolve the conflict before reloading the monitor")
+                continue
             registrations = server.call("show-hooks", "-B", "-t", sid).splitlines()
             hooks = server.call("show-hooks", "-t", sid).splitlines()
-            if (schedule.WATCH in registrations and any(h.startswith("@am_watch ") for h in hooks)
-                    and server.call("show", "-qv", "-t", sid, "@am_watch") == expected):
+            if (command == expected and schedule.WATCH in registrations
+                    and any(h.startswith("@am_watch ") for h in hooks)):
                 continue
         except TmuxError:
             pass
-        missing.append(sid)
-    return missing
+        issues.append(f"missing or stale monitor on {sid}, reload the monitor")
+    return issues
 
 
 def doctor(server: Server) -> str:
@@ -282,10 +286,9 @@ def doctor(server: Server) -> str:
         lines.append("missing bindings or hooks, check for conflicts and reload the monitor")
     if backend == "monitor":
         sessions = server.call("list-sessions", "-F", "#{session_id}").splitlines()
-        missing = missing_monitors(server, sessions)
-        lines.append(f"{len(sessions) - len(missing)}/{len(sessions)} session monitors")
-        if missing:
-            lines.append(f"missing or stale monitor on {', '.join(missing)}, reload the monitor")
+        issues = monitor_issues(server, sessions)
+        lines.append(f"{len(sessions) - len(issues)}/{len(sessions)} session monitors")
+        lines.extend(issues)
     elif backend == "poll":
         lines.append("monitor hooks or generation unavailable, polling every 2s")
     ticket = server.call("show", "-sqv", "@am_periodic")

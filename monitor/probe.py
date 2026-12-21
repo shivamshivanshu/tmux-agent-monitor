@@ -25,24 +25,22 @@ def check_backend(server: Server, session: str, pane: str) -> str:
     backend = server.call("show", "-sv", "@am_backend")
     require(lambda: bool(server.call("show", "-sqv", "@am_last_scan")), "initial scan")
     if backend == "monitor":
-        if install.missing_monitors(server, [session]):
+        if install.monitor_issues(server, [session]):
             raise TmuxError("probe failed: session monitor registration")
-        generation = "#{W:#{P:#{pane_output_generation}}}"
-        server.call("set-hook", "-t", session, "-B", "@probe::" + generation,
-                    f"set -sF @delivered '{generation}'")
-        before = server.call("display", "-p", generation)
 
-        def delivered() -> bool:
-            value = server.call("show", "-sqv", "@delivered")
-            if value and value != before:
-                return True
-            server.call("send-keys", "-t", pane, "Enter")
-            return False
+        def settled() -> bool:
+            with server.writer():
+                return server.call("display", "-pt", pane, "#{@am_follow}:#{@am_queued}:#{@am_ignore}") == "::1"
 
-        require(delivered, "output monitor delivery")
+        # Only an event scan should restore the ignored shell before the next periodic scan.
+        require(settled, "initial follow-up")
+        ticket = server.call("show", "-sv", "@am_periodic", ";", "set", "-pu", "-t", pane, "@am_ignore",
+                             ";", "send-keys", "-t", pane, "Enter")
+        require(lambda: server.call("display", "-pt", pane, "#{@am_periodic}:#{@am_ignore}") == ticket + ":1",
+                "output monitor delivery")
     elif backend == "poll":
-        ticket = server.call("show", "-sqv", "@am_periodic")
-        require(lambda: server.call("show", "-sqv", "@am_periodic") not in ("", ticket),
+        stamp = server.call("show", "-sv", "@am_last_scan")
+        require(lambda: int(server.call("show", "-sv", "@am_last_scan")) > int(stamp),
                 "polling recovery", schedule.interval(backend) + 2)
     else:
         raise TmuxError("probe failed: no scanner backend")

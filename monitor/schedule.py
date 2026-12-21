@@ -135,6 +135,9 @@ def fire(server: Server, trigger: str, ticket: str) -> None:
             if trigger != "bootstrap":
                 trigger = "periodic"
             arm(server, "periodic", interval(backend))
+        # With exit-empty off the timer must survive, but list-panes has no target.
+        if not sessions:
+            return
         start = time.monotonic()
         if trigger != "follow":
             watch(server, backend, sessions)

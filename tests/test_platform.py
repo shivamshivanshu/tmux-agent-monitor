@@ -3,8 +3,10 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+from unittest.mock import patch
 
-from monitor.schedule import WATCH
+from monitor import probe, schedule
+from monitor.tmux import Server, TmuxError
 from tests.support import CLI, TmuxTest, eventually
 
 
@@ -31,6 +33,27 @@ class PlatformTest(TmuxTest):
             self.assertNotEqual(invalid.returncode, 0)
             self.assertIn("omit -S", invalid.stderr)
 
+    def test_probe_rejects_a_wakeup_without_reconciliation(self) -> None:
+        generation = self.s.run("display", "-p", "#{pane_output_generation}")
+        if not generation.isdigit() or "-B" not in self.s.run("list-commands", "set-hook"):
+            self.s.run("set", "-s", "@am_backend", "poll", ";", "set", "-s", "@am_last_scan", "1",
+                       ";", "set", "-s", "@am_periodic", "first",
+                       ";", "run-shell", "-bC", "-d", "0.5", "set -s @am_periodic second")
+            with patch.object(probe.install, "install"), self.assertRaisesRegex(TmuxError, "polling recovery"):
+                probe.check_backend(Server.connect(self.s.socket), "$0", "%0")
+            self.assertEqual("second", self.s.run("show", "-sv", "@am_periodic"))
+            return
+
+        dispatch = schedule.dispatch
+
+        def broken(server: Server, monitor: bool = False) -> str:
+            if monitor:
+                return "set -s @neverqueued " + server.epoch
+            return dispatch(server)
+
+        with patch.object(schedule, "dispatch", broken), self.assertRaisesRegex(TmuxError, "output monitor delivery"):
+            probe.probe()
+
     def test_doctor_reports_missing_bindings_and_hooks_without_repairing(self) -> None:
         self.s.cli("install")
         self.s.run("unbind", "B", ";", "set-hook", "-gu", "client-attached[7941]")
@@ -47,11 +70,20 @@ class PlatformTest(TmuxTest):
         self.assertIn("1/1 session monitors", self.s.cli("doctor"))
         self.s.run("set-hook", "-u", "-t", "$0", "-B", "@am_watch")
         self.assertTrue(self.s.run("show", "-v", "-t", "$0", "@am_watch"))
-        self.assertIn("0/1 session monitors", self.s.cli("doctor"))
-        epoch = self.s.run("show", "-sv", "@am_epoch")
-        self.s.run("set-hook", "-t", "$0", "-B", WATCH, "display " + epoch)
-        self.assertIn("missing or stale monitor on $0", self.s.cli("doctor"))
-        self.assertIn("display " + epoch, self.s.run("show", "-v", "-t", "$0", "@am_watch"))
+        status = self.s.cli("doctor")
+        self.assertIn("0/1 session monitors", status)
+        self.assertIn("missing or stale monitor on $0, reload", status)
+        self.s.cli("install")
+        self.assertIn("1/1 session monitors", self.s.cli("doctor"))
+        custom = "display " + self.s.run("show", "-sv", "@am_epoch")
+        self.s.run("set-hook", "-t", "$0", "-B", schedule.WATCH, custom)
+        for action in ("doctor", "install", "disable"):
+            status = self.s.cli(action)
+            if action == "doctor":
+                self.assertIn("0/1 session monitors", status)
+                self.assertIn("conflicting @am_watch on $0", status)
+                self.assertIn("resolve the conflict before", status)
+            self.assertEqual(custom, self.s.run("show", "-v", "-t", "$0", "@am_watch"))
 
     def test_pty_and_live_capture_during_copy(self) -> None:
         frame = self.s.agent("codex", "first line")

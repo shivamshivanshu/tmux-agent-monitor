@@ -239,11 +239,14 @@ a GUI, acknowledge unread agents or emit notifications. See the
 ## Diagnostics and limits
 
 From the plugin directory, `bin/agent-monitor doctor` checks live bindings,
-hooks, session monitor registrations and the last scan. A missing or stale
-watcher calls for a reload. Run `bin/agent-monitor doctor --probe` to test
-the binary on PATH in a disposable server without loading your config.
-It checks capture, split geometry, focus, hook delivery and the selected
-scanner backend. A working polling fallback passes.
+hooks, session monitor registrations and the last scan. Reload to repair
+a missing watcher. If another command owns `@am_watch`, resolve the conflict
+first. Reload and disable leave that command in place.
+
+Run `bin/agent-monitor doctor --probe` to test the binary on PATH in a
+disposable server without loading your config. It checks capture, split
+geometry, focus, hook delivery and whether the installed watcher triggers
+a scan. On the polling backend it waits for a completed periodic scan.
 
 ```sh
 bin/agent-monitor list --json

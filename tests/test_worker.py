@@ -101,6 +101,21 @@ class WorkerTest(TmuxTest):
             schedule.worker(server)
         self.assertEqual(["bootstrap", "event"], triggers)
 
+    def test_empty_persistent_server_rearms_and_reuses_worker(self) -> None:
+        self.s.run("set", "-s", "exit-empty", "off")
+        server, worker, _ = self.install()
+        with server.writer():
+            schedule.arm(server, "periodic", 1)
+            ticket = self.option("periodic")
+            self.s.run("kill-session")
+        eventually(lambda: self.option("periodic") != ticket)
+        self.assertFalse(server.call(*schedule.SESSIONS))
+        self.s.run("new-session", "-d", "-s", "return", "sleep 600")
+        eventually(lambda: self.s.run("show", "-pqv", "@am_ignore") == "1")
+        self.assertEqual(self.option("worker"), str(worker))
+        if self.option("backend") == "monitor":
+            self.assertIn("1/1 session monitors", self.s.cli("doctor"))
+
     def test_reload_disable_and_last_session_exit(self) -> None:
         old, worker, waiter = self.install()
         current, replacement, current_waiter = self.install()
