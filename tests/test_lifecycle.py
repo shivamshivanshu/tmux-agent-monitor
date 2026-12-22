@@ -1,9 +1,8 @@
 import subprocess
-import time
 
 from monitor import install, resurrect
-from monitor.tmux import TmuxError, Server
-from tests.support import CLI, ROOT, TmuxTest, WORK, eventually
+from monitor.tmux import Server, TmuxError
+from tests.support import CLI, ROOT, WORK, TmuxTest, eventually
 
 
 class LifecycleTest(TmuxTest):

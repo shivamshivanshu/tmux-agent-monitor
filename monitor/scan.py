@@ -9,7 +9,7 @@ from .tmux import Server, TmuxError
 BUDGET = 0.75
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Observation:
     epoch: str
     pane: str
@@ -134,6 +134,7 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
     refs, meta, clients = inventory.scan_inputs(server)
     if temporary:
         clients = [c for c in clients if f"{c.key}:{c.target}" not in temporary]
+    prior_clean: str | None
     cursor, prior_clean = meta.split(":")
     clean = not cursor or prior_clean == "1"
     prior = {ref.pane: codec.decode(ref.record) for ref in refs}
@@ -143,7 +144,7 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
         stats.pending = any(state and state.needs_followup
                             for pane, state in prior.items() if pane not in remaining)
     else:
-        refs.sort(key=lambda r: not (prior[r.pane] and prior[r.pane].ready is not None))
+        refs.sort(key=lambda r: not ((state := prior[r.pane]) and state.ready is not None))
     refs.sort(key=lambda r: not r.inbox)
     full_scan = trigger in ("manual", "periodic", "bootstrap")
     needs_view = any(state and (state.unread or state.armed) for state in prior.values())
@@ -183,7 +184,7 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
                 prior_clean = "0"
             # if-shell can succeed without running its guarded writes.
             status = ("list-panes", "-a", "-F", "#{?#{@am_inbox},1,0}")
-            commit = ()
+            commit: tuple[str, ...] = ()
             if clean and not stats.stale and not full_scan and cursor == next_cursor:
                 commit = (";", "if-shell", "-F", server.guard, "set -s @am_scan_clean 1")
                 prior_clean = "1"

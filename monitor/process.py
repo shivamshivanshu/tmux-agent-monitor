@@ -14,7 +14,7 @@ NAMES = {kind.value: kind for kind in Kind}
 INTERPRETER = re.compile(r"(?:python(?:3(?:\.\d+)?)?|node|bash|sh|zsh)")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Process:
     pid: int
     parent: int

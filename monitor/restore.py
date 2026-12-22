@@ -10,7 +10,7 @@ import stat
 from contextlib import ExitStack
 from pathlib import Path
 
-from . import inventory, process, resurrect, resume, sidebar
+from . import inventory, process, resume, resurrect, sidebar
 from .tmux import Server, TmuxError
 
 ADAPTER = Path(__file__).with_name("restore.sh")

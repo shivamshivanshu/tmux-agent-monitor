@@ -12,10 +12,12 @@ import struct
 import sys
 import termios
 import time
+from bisect import bisect_right
 from dataclasses import dataclass, replace
+from typing import Literal, NotRequired, TypedDict
 
 from . import codec, inventory, navigate
-from .model import Phase, Row, WaitReason
+from .model import FeedMode, Phase, Row, WaitReason
 from .tmux import Server, TmuxError
 
 PREFIX = b"\033]1337;SetUserVar=TMUX_AGENT_DESK_V1="
@@ -24,6 +26,34 @@ MAX_VALUE = 3072
 DARWIN_TTY_CAPACITY = 1024
 MAX_ROWS = 12
 MAX_SEQ = 2**53 - 1
+
+
+class FeedSummary(TypedDict):
+    v: Literal[1]
+    server: str
+    seq: int
+    waiting: int
+    running: int
+    unread: int
+    oldest_running_s: int | None
+    oldest_waiting_s: int | None
+    oldest_unread_s: int | None
+
+
+class AgentRow(TypedDict):
+    id: str
+    kind: str
+    phase: str
+    unread: bool
+    reason: str | None
+    elapsed_s: int
+    notice_id: NotRequired[str]
+
+
+class FeedDetail(FeedSummary):
+    total: int
+    rows: list[AgentRow]
+    omitted: int
 
 
 def reason(row: Row) -> str | None:
@@ -49,35 +79,43 @@ def frames(rows: list[Row], server_id: str, seq: int, now: float, *,
     def elapsed(row: Row) -> int:
         return min(2**31 - 1, max(0, int(now - row.state.since)))
 
-    def value(payload: dict) -> bytes:
+    def value(payload: FeedSummary) -> bytes:
         return base64.b64encode(codec.compact_json(payload))
 
-    waiting = [elapsed(r) for r in rows if r.state.mark == "W"]
-    running = [elapsed(r) for r in rows if r.state.mark == "R"]
-    unread = [elapsed(r) for r in rows if r.state.mark == "D"]
-    counts = dict(v=1, server=server_id, seq=seq, waiting=len(waiting),
-                  running=len(running), unread=len(unread), oldest_running_s=max(running, default=None),
-                  oldest_waiting_s=max(waiting, default=None), oldest_unread_s=max(unread, default=None))
+    ages: dict[str, list[int]] = {"W": [], "R": [], "D": []}
+    for row in rows:
+        bucket = ages.get(row.state.mark)
+        if bucket is not None:
+            bucket.append(elapsed(row))
+    waiting, running, unread = ages["W"], ages["R"], ages["D"]
+    counts = FeedSummary(v=1, server=server_id, seq=seq, waiting=len(waiting),
+                         running=len(running), unread=len(unread), oldest_running_s=max(running, default=None),
+                         oldest_waiting_s=max(waiting, default=None), oldest_unread_s=max(unread, default=None))
     summary = PREFIX + value(counts) + b"\a"
     if not include_detail:
         return {"summary": summary}
 
-    items = []
+    items: list[AgentRow] = []
     for row in sorted(rows, key=navigate.priority)[:MAX_ROWS]:
         state = row.state
-        item = dict(id=digest((server_id, row.key)), kind=state.kind.value, phase=state.phase.value,
-                    unread=state.mark == "D", reason=reason(row), elapsed_s=elapsed(row))
+        item = AgentRow(id=digest((server_id, row.key)), kind=state.kind.value, phase=state.phase.value,
+                        unread=state.mark == "D", reason=reason(row), elapsed_s=elapsed(row))
         if state.needs_attention:
             item["notice_id"] = notice_id(server_id, row)
         items.append(item)
+
+    def encode(size: int) -> bytes:
+        payload: FeedDetail = {**counts, "total": len(rows), "rows": items[:size], "omitted": len(rows) - size}
+        return value(payload)
+
     limit = min(MAX_VALUE, max_frame - len(CLEAR)) if max_frame is not None else MAX_VALUE
-    while True:
-        detail = value(dict(counts, total=len(rows), rows=items, omitted=len(rows) - len(items)))
-        if len(detail) <= limit:
-            break
-        if len(items) <= 1:
+    detail = encode(len(items))
+    if len(detail) > limit:
+        # Each row adds more bytes than the omitted count can lose.
+        size = bisect_right(range(1, len(items)), limit, key=lambda n: len(encode(n)))
+        if not size:
             return {"summary": summary, "detail": summary}
-        items.pop()
+        detail = encode(size)
     return {"summary": summary, "detail": PREFIX + detail + b"\a"}
 
 
@@ -97,9 +135,9 @@ def device(info: os.stat_result) -> str:
     return f"{info.st_uid}:{info.st_dev}:{info.st_ino}:{info.st_rdev}"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Attachment:
-    mode: str
+    mode: FeedMode | Literal["writing"]
     client: str
     device: str
     pending: bool = False
@@ -110,7 +148,7 @@ class Attachment:
         return self.client.rsplit(":", 1)[1]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Feed:
     server_id: str
     seq: int = 0
@@ -143,7 +181,8 @@ def parse_feed(token: str, expected_epoch: str) -> Feed:
                             + r",[0-9]{1,20}(:[0-9]{1,20}){3},[01]\+?", item):
             raise error
         mode, client, identity, pending = item.split(",")
-        clients.append(Attachment(mode, client, identity, pending.startswith("1"), pending.endswith("+")))
+        clients.append(Attachment("writing" if mode == "writing" else FeedMode(mode), client, identity,
+                                  pending.startswith("1"), pending.endswith("+")))
     feed = Feed(sid, int(seq), int(ticks), signature, tuple(clients))
     if (feed.token(epoch) != token or len({c.tty for c in clients}) != len(clients)
             or sum(c.alerts for c in clients) > 1):
@@ -228,7 +267,9 @@ def client_prefix(client: inventory.Client) -> str:
     return f"{client.name}:{client.pid}:{client.created}:"
 
 
-def configure(server: Server, mode: str, name: str | None) -> str:
+def configure(server: Server, mode: FeedMode | Literal["off"], name: str | None) -> str:
+    if mode != "off" and mode not in FeedMode:
+        raise TmuxError("invalid WezTerm mode")
     client = navigate.resolve(server, name)
     with server.writer():
         navigate.verify_client(server, client)
@@ -238,22 +279,21 @@ def configure(server: Server, mode: str, name: str | None) -> str:
             raise TmuxError("client changed or unsafe terminal")
         identity, = matches
         tty = identity[len(prefix):]
-        selected = Attachment(mode, identity, device(os.lstat(tty)))
+        terminal = device(os.lstat(tty))
         feed, current = subscriptions(server)
         prior = next((a for a in current if a.client == identity), None)
         if prior and prior.mode == mode and server.call("display", "-p", ENABLED) == "1":
             return mode + " queued" if prior.pending or feed.signature == "-" else mode
-        if prior:
-            selected = replace(selected, alerts=prior.alerts)
         others = tuple(a for a in current if a.tty != tty)
         short = False
-        if prior and (mode == "off" or (prior.mode == "detail" and mode == "summary")):
+        if prior and (mode == "off" or (prior.mode == FeedMode.DETAIL and mode == FeedMode.SUMMARY)):
             short = 0 < deliver(server, feed, prior, CLEAR) < len(CLEAR)
         if mode == "off" or short:
             updated = replace(feed, clients=others)
         else:
             if len(others) >= MAX_CLIENTS:
                 raise TmuxError("too many WezTerm clients")
+            selected = Attachment(mode, identity, terminal, alerts=prior.alerts if prior else False)
             updated = replace(feed, clients=(*others, selected), signature="-")
         save(server, updated)
         if load(server) != updated or server.call("display", "-p", ENABLED) != str(int(bool(updated.clients))):
@@ -313,7 +353,7 @@ def publish(server: Server, period: int) -> set[str]:
         feed = replace(feed, seq=feed.seq + 1, signature="-")
         save(bounded, feed)
         output = frames(rows, feed.server_id, feed.seq, time.time(),
-                        include_detail=any(a.mode == "detail" for a in recipients),
+                        include_detail=any(a.mode == FeedMode.DETAIL for a in recipients),
                         max_frame=DARWIN_TTY_CAPACITY if sys.platform == "darwin" else None)
         for entry in recipients:
             frame = output[entry.mode]

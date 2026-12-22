@@ -14,7 +14,7 @@ _NAME = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
 
 
 def _timestamp(value: object) -> bool:
-    return type(value) in (float, int) and 0 <= value < 2**63
+    return (type(value) is float or type(value) is int) and 0 <= value < 2**63
 
 
 def _metadata(item: PaneState | Hint) -> bool:

@@ -1,6 +1,6 @@
 import curses
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 from . import resume
 from .inventory import Client

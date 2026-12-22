@@ -21,7 +21,7 @@ UNKNOWN = {
     "unverified": "Cannot verify process",
     "unavailable": "Process unavailable",
 }
-WAIT = {
+WAIT: dict[str, str] = {
     WaitReason.APPROVAL: "Waiting for approval",
     WaitReason.PERMISSION: "Waiting for permission",
     WaitReason.QUESTION: "Waiting for an answer",
@@ -180,7 +180,7 @@ class Picker:
         query = self.query.casefold()
         items = []
         for row, label in named:
-            aliases = (navigate.preferred(row.ref, self.client),)
+            aliases: tuple[Alias, ...] = (navigate.preferred(row.ref, self.client),)
             if self.group and not self.peek:
                 aliases = row.ref.aliases
             elif self.peek and self.selected and self.selected.row.key == row.key:

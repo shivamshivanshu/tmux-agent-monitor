@@ -295,7 +295,7 @@ def sync(server: Server, *, hidden_only: bool = False) -> set[str] | None:
             server.publish("set -su @am_save_views")
         config = re.search(r'^@am_side_config "?([^"\n]+)"?$', options, re.M)
         if not config:
-            return
+            return None
         settings = Settings.parse(config[1])
         active = dict(parse_entries(options))
         live = set()
@@ -311,10 +311,10 @@ def sync(server: Server, *, hidden_only: bool = False) -> set[str] | None:
                     active[session] = "on"
                 server.publish(f"set -t '{session}' @am_side_seen 1")
         if not active:
-            return
+            return None
         viewers = {c.session for c in inventory.clients(server)}
     except TmuxError, ValueError:
-        return
+        return None
     for session, value in active.items():
         if hidden_only and value != "on":
             continue
@@ -324,6 +324,7 @@ def sync(server: Server, *, hidden_only: bool = False) -> set[str] | None:
             reconcile(server, session, value, viewers, settings)
         except TmuxError:
             continue
+    return None
 
 
 def close(server: Server, session: str, value: str, keep: bool = False) -> None:
@@ -370,6 +371,7 @@ def toggle(server: Server, client: Client) -> None:
 
 def run(server: Server, session: str, nonce: str) -> None:
     import curses
+
     from .picker import Mouse, Picker, setup_screen
 
     pane = os.environ.get("TMUX_PANE", "")

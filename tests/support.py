@@ -12,8 +12,8 @@ import tempfile
 import termios
 import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "bin/agent-monitor"

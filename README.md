@@ -294,3 +294,15 @@ fallback locally, put tmux 3.7b first on `PATH` before running the tests.
 See [benchmarks](docs/benchmarks.md) for the measurement procedure, timings
 and CPU overhead. The scanner uses procfs on Linux and system ps on macOS.
 The macOS adapter and SSH latency have not been verified.
+
+## Python development checks
+
+Run these from the repository root with Python 3.14 or newer.
+The tools are only needed for development.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/ruff check .
+.venv/bin/mypy
+```

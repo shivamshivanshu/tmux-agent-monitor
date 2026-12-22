@@ -6,7 +6,7 @@ from monitor import alerts, scan, schedule, wezterm
 from monitor.model import Phase, Row
 from monitor.notify import ALERT_OWNER
 from monitor.tmux import Server, TmuxError
-from tests.support import TmuxTest, WAIT, WORK
+from tests.support import WAIT, WORK, TmuxTest
 from tests.test_wezterm_publisher import SERVER_ID, row
 
 OSC = b"\x1b]9;"
@@ -53,6 +53,14 @@ class PolicyTest(unittest.TestCase):
             for now in (6000, 9000):
                 watch, due = alerts.advance(watch, question, SERVER_ID, now)
                 self.assertFalse(due)
+
+    def test_watch_token_compatibility(self) -> None:
+        a, b, c, d = (letter * 24 for letter in "abcd")
+        token = f"{SERVER_ID} 1234 {a},-,-,0 {b},{a},pending,0 {c},{b},question,1111 {d},{c},-,0"
+        watch = alerts.previous(token, SERVER_ID, 1500)
+        self.assertEqual(watch, {a: alerts.BLOCKED, b: alerts.AlertState(a, "pending"),
+                                 c: alerts.AlertState(b, "question", 1111), d: alerts.AlertState(c)})
+        self.assertEqual(alerts.watch_token(SERVER_ID, 1234, watch), token)
 
     def test_recovery(self) -> None:
         token = SERVER_ID + " 1000"
@@ -158,6 +166,19 @@ class AlertTest(TmuxTest):
         with self.server.writer(), patch("time.time", return_value=99):
             alerts.poll(self.server, full=False)
         self.assertEqual(self.s.run("show", "-sqv", alerts.WATCH), alerts.BASELINE)
+
+    def test_invalid_consent_actions_leave_options_unchanged(self) -> None:
+        self.prepare()
+
+        def options():
+            return [self.s.run("show", "-sqv", option) for option in (wezterm.OPTION, alerts.WATCH, ALERT_OWNER)]
+
+        before = options()
+        with self.assertRaises(TmuxError):
+            wezterm.configure(self.server, "writing", self.client.name)
+        with self.assertRaises(TmuxError):
+            alerts.configure(self.server, "invalid", None, False)
+        self.assertEqual(options(), before)
 
     def test_consent_and_rollback(self) -> None:
         self.s.cli("alerts", "off")

@@ -6,17 +6,17 @@ import subprocess
 import sys
 import time
 import unittest
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from dataclasses import replace
 from pathlib import Path
-from typing import Callable
 from unittest.mock import patch
 
 from monitor import codec, inventory, scan, schedule, wezterm
+from monitor.model import Kind, PaneRef, PaneState, Phase, Row
 from monitor.tmux import Server, TmuxError
 from tests.support import WAIT, Terminal, TmuxTest, eventually
-from monitor.model import Kind, PaneRef, PaneState, Phase, Row
 
 SERVER_ID = "0123456789abcdef01234567"
 
@@ -175,8 +175,9 @@ class PublisherTest(TmuxTest):
         self.assertEqual(self.opt("detail"), "detail queued")
         self.assertEqual(read(self.client), [])
         self.scan()
-        self.fire()
-        self.assertEqual(read(self.client)[0]["waiting"], 1)
+        frames, = read_during(self.fire, self.client)
+        detail, = frames
+        self.assertEqual(detail["waiting"], 1)
         self.s.run("set", "-p", "@am_record", "broken")
         self.assertEqual(self.opt("summary"), "summary queued")
         self.assertEqual(read(self.client), [None])

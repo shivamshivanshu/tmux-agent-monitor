@@ -6,7 +6,15 @@ from unittest.mock import patch
 
 from monitor.inventory import read
 from monitor.model import Absent, Alias, Identity, Kind, PaneRef, Unknown
-from monitor.process import Process, bsd_snapshot, candidates_by_root, identify, parse_stat, recognize, snapshot
+from monitor.process import (
+    Process,
+    bsd_snapshot,
+    candidates_by_root,
+    identify,
+    parse_stat,
+    recognize,
+    snapshot,
+)
 from monitor.tmux import Server
 from tests.support import TmuxTest
 

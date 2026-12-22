@@ -53,9 +53,10 @@ def step(
         if identity.stopped:
             evidence = STOPPED
         elif hint:
-            state = consume(state, hint, evidence, viewed, wall)
-            if state is None:
+            updated = consume(state, hint, evidence, viewed, wall)
+            if updated is None:
                 return None
+            state = updated
 
     phase = evidence.phase
     if state.redraw is not None:

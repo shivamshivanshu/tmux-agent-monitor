@@ -191,7 +191,10 @@ class SaveTest(unittest.TestCase):
         frame = s.agent("codex", WORK)
         _, panel = self.open(s)
         s.run("select-pane", "-t", panel)
-        mark = lambda: s.run("display", "-pt", "%0", "#{@am_mark}")
+
+        def mark() -> str:
+            return s.run("display", "-pt", "%0", "#{@am_mark}")
+
         eventually(lambda: mark() == "R")
         frame.write_text(IDLE)
         eventually(lambda: mark() == "D", 5)
@@ -199,7 +202,10 @@ class SaveTest(unittest.TestCase):
 
     def test_hidden_panel_does_not_acknowledge_work(self) -> None:
         s, panel, child = self.save_with_unread_work()
-        mark = lambda: s.run("display", "-pt", "%0", "#{@am_mark}")
+
+        def mark() -> str:
+            return s.run("display", "-pt", "%0", "#{@am_mark}")
+
         s.cli("scan")
         self.assertEqual(mark(), "D")
         (s.home / "release").touch()

@@ -24,26 +24,26 @@ if sys.version_info < (3, 14):
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 if mode == "cli":
-    from monitor.cli import main
+    from monitor import cli
 
-    sys.exit(main())
+    sys.exit(cli.main())
 elif mode == "launch":
-    from monitor.resume import main
+    from monitor import resume
 
-    main(sys.argv[1:])
+    resume.main(sys.argv[1:])
     login_shell()
 elif mode == "restore":
-    from monitor.restore import main
+    from monitor import restore
 
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(restore.main(sys.argv[1:]))
 elif mode == "resurrect":
-    from monitor.resurrect import main
+    from monitor import resurrect
 
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(resurrect.main(sys.argv[1:]))
 elif mode == "hook":
-    from monitor.notify import main
+    from monitor import notify
 
     # Only the notification handler may write to the hook caller.
     os.dup2(3, 1)
     os.close(3)
-    main()
+    notify.main()

@@ -9,10 +9,10 @@ import stat
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Callable, Iterator
 
 from . import codec, inventory, navigate, process, schedule, sidebar
 from .agents import AGENTS
@@ -141,7 +141,9 @@ def read(file: Path, *, discard: bool = False) -> State:
         raw["live"] = {key: Live(**value) for key, value in raw["live"].items()}
         snap = raw["latest"]
         if snap is not None:
-            snap["chats"] = tuple(Chat(**dict(c, kind=Kind(c["kind"]))) for c in snap["chats"])
+            for chat in snap["chats"]:
+                chat["kind"] = Kind(chat["kind"])
+            snap["chats"] = tuple(Chat(**chat) for chat in snap["chats"])
             raw["latest"] = Snapshot(**snap)
         state = State(**raw)
         if valid(state):
@@ -201,9 +203,10 @@ def remember(server: Server, ref: PaneRef, owner: Identity, revision: int, previ
         old = state.live.get(key)
         live = {k: v for k, v in state.live.items() if not k.startswith(base)}
         if event == Event.END:
-            preserve = (old and old.revision == previous and UUID.fullmatch(session)
-                        and session.lower() != old.uuid.lower())
-            session = old.uuid if preserve else ""
+            if old and old.revision == previous and UUID.fullmatch(session) and session.lower() != old.uuid.lower():
+                session = old.uuid
+            else:
+                session = ""
         if UUID.fullmatch(session):
             live[key] = Live(revision, session)
         write(file, replace(state, live=dict(list(live.items())[-MAX_LIVE:])))

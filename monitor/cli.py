@@ -3,18 +3,17 @@ import json
 import sys
 import time
 from dataclasses import asdict
-from functools import partial
 
+from .model import AlertAction, FeedMode
 from .tmux import Server, TmuxError
 
 
 def arguments() -> argparse.Namespace:
-    make_parser = partial(argparse.ArgumentParser, suggest_on_error=True)
-    parser = make_parser(prog="agent-monitor")
+    parser = argparse.ArgumentParser(prog="agent-monitor", suggest_on_error=True)
     parser.add_argument("-S", dest="socket")
     parser.add_argument("--server", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--epoch", help=argparse.SUPPRESS)
-    commands = parser.add_subparsers(dest="command", required=True, parser_class=make_parser)
+    commands = parser.add_subparsers(dest="command", required=True)
     for name in ("install", "disable", "worker"):
         commands.add_parser(name)
     commands.add_parser("doctor").add_argument("--probe", action="store_true")
@@ -23,10 +22,10 @@ def arguments() -> argparse.Namespace:
     panel.add_argument("session", type=int)
     panel.add_argument("nonce")
     feed = commands.add_parser("wezterm")
-    feed.add_argument("mode", choices=["summary", "detail", "off"])
+    feed.add_argument("mode", choices=[*FeedMode, "off"])
     feed.add_argument("--client")
     alerts = commands.add_parser("alerts")
-    alerts.add_argument("action", choices=["on", "off", "restore-hooks"])
+    alerts.add_argument("action", choices=list(AlertAction))
     alerts.add_argument("--client")
     alerts.add_argument("--confirm-hooks", action="store_true",
                         help="only updated monitor hooks or no hooks send notifications")
@@ -47,6 +46,8 @@ def arguments() -> argparse.Namespace:
             sub.add_argument("mode", choices=["side", "wide"])
         sub.add_argument("--client")
         sub.add_argument("--source", help=argparse.SUPPRESS)
+    for command in commands.choices.values():
+        command.suggest_on_error = True
     return parser.parse_args()
 
 
@@ -111,8 +112,8 @@ def main() -> int:
             else:
                 print(install.doctor(server))
         elif args.command == "alerts":
-            from .alerts import configure
-            print(configure(server, args.action, args.client, args.confirm_hooks))
+            from . import alerts
+            print(alerts.configure(server, AlertAction(args.action), args.client, args.confirm_hooks))
         elif not server.epoch:
             raise TmuxError("run agent-monitor install first")
         elif args.command == "resume":
@@ -131,8 +132,8 @@ def main() -> int:
             from .schedule import fire
             fire(server, args.trigger, args.ticket)
         elif args.command == "wezterm":
-            from .wezterm import configure
-            print(configure(server, args.mode, args.client))
+            from . import wezterm
+            print(wezterm.configure(server, "off" if args.mode == "off" else FeedMode(args.mode), args.client))
         elif args.command in ("list", "explain"):
             report(server, args)
         else:

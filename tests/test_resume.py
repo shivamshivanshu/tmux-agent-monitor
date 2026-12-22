@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from monitor import inventory, process, restore, resume, resurrect, sidebar
+from monitor import restore, resume, resurrect, sidebar
 from monitor.tmux import Server, TmuxError
 from tests.support import CLI, ROOT, Scratch, eventually
 
@@ -264,7 +264,7 @@ class Protected(Fixture):
         client.send(b"\x02\x12")
         eventually(self.panel, 12)
         eventually(lambda: len(self.calls.read_text().splitlines()) == 2)
-        self.assertEqual(sorted(json.loads(l)[:3] for l in self.calls.read_text().splitlines()),
+        self.assertEqual(sorted(json.loads(line)[:3] for line in self.calls.read_text().splitlines()),
                          [["claude", "--resume", B], ["codex", "resume", A]])
         for pane in ("first:0.0", "first:0.1"):
             self.assertIn("synthetic", self.s.run("capture-pane", "-pt", pane, "-S-"))

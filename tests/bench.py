@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from .support import IDLE, WAIT, WORK, ROOT, Scratch, eventually
+from .support import IDLE, ROOT, WAIT, WORK, Scratch, eventually
 
 
 def ticks(pid: int, panes: set[int]) -> int:

@@ -8,7 +8,6 @@ from .model import Alias, Row
 from .navigate import live_ref
 from .tmux import Server, TmuxError
 
-
 DETACHED_HEAD = 1
 CACHE_SECONDS = 5
 

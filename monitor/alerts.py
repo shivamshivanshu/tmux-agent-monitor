@@ -3,9 +3,10 @@
 import re
 import time
 from dataclasses import replace
+from typing import NamedTuple
 
 from . import navigate, process, reduce, scan, wezterm
-from .model import Evidence, Identity, Phase, Row, WaitReason
+from .model import AlertAction, Evidence, Identity, Phase, Row, WaitReason
 from .notify import ALERT_OWNER
 from .tmux import Server, TmuxError
 
@@ -14,12 +15,22 @@ BASELINE = "baseline"
 MAX_BYTES = 32000
 EXPIRY_MS = 30000
 ACTIONABLE = (WaitReason.PERMISSION, WaitReason.APPROVAL, WaitReason.QUESTION)
-type Watch = dict[str, tuple[str, str, int]]
-BLOCKED = ("-", "-", 0)
 
 
-def configure(server: Server, action: str, name: str | None, confirmed: bool) -> str:
-    enable = action == "on"
+class AlertState(NamedTuple):
+    notice: str
+    reason: str = "-"
+    started_ms: int = 0
+
+
+type Watch = dict[str, AlertState]
+BLOCKED = AlertState("-")
+
+
+def configure(server: Server, action: AlertAction, name: str | None, confirmed: bool) -> str:
+    if action not in AlertAction:
+        raise TmuxError("invalid alert action")
+    enable = action == AlertAction.ON
     if enable and not (server.epoch and confirmed):
         raise TmuxError("install the monitor and use --confirm-hooks after checking hook ownership")
     if not enable and (name or confirmed):
@@ -46,11 +57,16 @@ def configure(server: Server, action: str, name: str | None, confirmed: bool) ->
                 raise TmuxError("alert destination change failed")
         if not enable:
             server.publish(f"set -su {WATCH}")
-            if action == "restore-hooks":
+            if action == AlertAction.RESTORE_HOOKS:
                 server.publish(f"set -su {ALERT_OWNER}")
                 if server.call("show", "-sqv", ALERT_OWNER):
                     raise TmuxError("hook restoration failed")
         return action
+
+
+def watch_token(server_id: str, now: int, watch: Watch) -> str:
+    entries = (f"{key},{item.notice},{item.reason},{item.started_ms}" for key, item in watch.items())
+    return " ".join([server_id, str(now), *entries])
 
 
 def previous(token: str, server_id: str, now: int) -> Watch | None:
@@ -66,7 +82,7 @@ def previous(token: str, server_id: str, now: int) -> Watch | None:
         key, notice, reason, started = entry.split(",")
         if key in result or int(started) > int(last):
             return None
-        result[key] = notice, reason, int(started)
+        result[key] = AlertState(notice, reason, int(started))
     return result
 
 
@@ -82,17 +98,17 @@ def advance(prior: Watch | None, rows: list[Row], server_id: str, now: int) -> t
         if state.phase != Phase.WAITING:
             continue
         notice = wezterm.notice_id(server_id, row)
-        old, reason, started = prior.get(key, ("", "", 0)) if prior is not None else (notice, "-", 0)
-        if old == "-" or (old == notice and reason == "-"):
-            watch[key] = old, "-", 0
+        old = prior.get(key) if prior is not None else AlertState(notice)
+        if old and (old.notice == "-" or (old.notice == notice and old.reason == "-")):
+            watch[key] = AlertState(old.notice)
         elif state.needs_followup or row.ref.inbox or state.source != "screen" or state.rule not in ACTIONABLE:
-            watch[key] = notice, "pending", 0
-        elif old != notice or reason != state.rule or not started:
-            watch[key] = notice, state.rule, now
-        elif now - started < reduce.REDRAW_SECONDS * 1000:
-            watch[key] = old, reason, started
+            watch[key] = AlertState(notice, "pending")
+        elif not old or old.notice != notice or old.reason != state.rule or not old.started_ms:
+            watch[key] = AlertState(notice, state.rule, now)
+        elif now - old.started_ms < reduce.REDRAW_SECONDS * 1000:
+            watch[key] = old
         else:
-            watch[key] = notice, "-", 0
+            watch[key] = AlertState(notice)
             due.append(row)
     return watch, due
 
@@ -148,7 +164,7 @@ def poll(server: Server, *, full: bool) -> bool:
                 server.publish(f"set -s {WATCH} continuing")
             return False
         watch, due = advance(prior, rows, feed.server_id, now)
-        token = " ".join([feed.server_id, str(now), *(f"{k},{n},{r},{s}" for k, (n, r, s) in watch.items())])
+        token = watch_token(feed.server_id, now, watch)
         if len(token) > MAX_BYTES:
             server.publish(f"set -s {WATCH} {BASELINE}")
             return False
@@ -158,6 +174,6 @@ def poll(server: Server, *, full: bool) -> bool:
                 confirmed = confirm(server, due)
                 if confirmed and server.call("show", "-sqv", ALERT_OWNER) == "monitor":
                     wezterm.deliver(server, feed, target, toast(confirmed))
-        return any(started for _, _, started in watch.values())
+        return any(item.started_ms for item in watch.values())
     except OSError, TmuxError, ValueError:
         return False

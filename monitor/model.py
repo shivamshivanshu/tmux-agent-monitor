@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-
 MAX_FRAME = 64 * 1024
 
 
@@ -18,6 +17,17 @@ class Phase(StrEnum):
     SUSPENDED = "suspended"
 
 
+class FeedMode(StrEnum):
+    SUMMARY = "summary"
+    DETAIL = "detail"
+
+
+class AlertAction(StrEnum):
+    ON = "on"
+    OFF = "off"
+    RESTORE_HOOKS = "restore-hooks"
+
+
 class WaitReason(StrEnum):
     APPROVAL = "approval"
     PERMISSION = "permission"
@@ -25,7 +35,7 @@ class WaitReason(StrEnum):
     GENERIC = "generic"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Alias:
     session: str
     window: str
@@ -35,7 +45,7 @@ class Alias:
         return f"{self.session}:{self.window}.{pane}"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PaneRef:
     pane: str
     aliases: tuple[Alias, ...]
@@ -127,10 +137,12 @@ class PaneState:
     def mark(self) -> str:
         if self.phase == Phase.IDLE and self.unread:
             return "D"
-        return {Phase.WAITING: "W", Phase.WORKING: "R"}.get(self.phase, "")
+        if self.phase == Phase.WAITING:
+            return "W"
+        return "R" if self.phase == Phase.WORKING else ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Row:
     ref: PaneRef
     state: PaneState

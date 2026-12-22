@@ -12,8 +12,8 @@ import unittest
 from unittest.mock import patch
 
 from monitor import notify
-from monitor.tmux import Server, TmuxError
 from monitor.notify import MAX_INPUT, parse
+from monitor.tmux import Server, TmuxError
 from tests.support import ROOT, Scratch
 
 ASK = dict(hook_event_name="Notification", notification_type="permission_prompt",

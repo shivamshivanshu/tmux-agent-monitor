@@ -1,5 +1,4 @@
 import base64
-import json
 import os
 import sys
 import time
@@ -9,7 +8,17 @@ from pathlib import Path
 from unittest.mock import patch
 
 from monitor import codec, inventory, reduce, report, scan
-from monitor.model import Event, Evidence, Hint, Identity, Kind, PaneRef, PaneState, Phase, WaitReason
+from monitor.model import (
+    Event,
+    Evidence,
+    Hint,
+    Identity,
+    Kind,
+    PaneRef,
+    PaneState,
+    Phase,
+    WaitReason,
+)
 from monitor.picker import Item
 from monitor.tmux import Server
 from tests.support import ROOT, TmuxTest, eventually

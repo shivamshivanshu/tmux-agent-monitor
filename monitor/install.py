@@ -178,7 +178,7 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
 
 def install(original: Server) -> None:
     with original.writer():
-        warnings = []
+        warnings: list[str] = []
         session_side = setting(original, "side-mode", "session") == "session"
         clean(original, reload=True, session_side=session_side)
         server = replace(original, epoch=secrets.token_hex(12))
@@ -190,20 +190,21 @@ def install(original: Server) -> None:
         keys = {}
         try:
             import curses
+            ui_available = curses is not None
         except ImportError:
-            curses = None
+            ui_available = False
             warnings.append("Python cannot load curses, sidebar, picker, peek and labels disabled")
         for action, default in KEYS.items():
             key = setting(server, "key-" + action, default)
-            if key == "none" or (curses is None and action in ("side", "picker", "peek", "label")):
+            if key == "none" or (not ui_available and action in ("side", "picker", "peek", "label")):
                 continue
             if not PREFIX_KEY.fullmatch(key) or key in keys or key in bound:
                 warnings.append("skipped key for " + action)
             else:
                 keys[key] = action
 
-        sidebar_enabled = session_side and curses is not None
-        hooks = {}
+        sidebar_enabled = session_side and ui_available
+        hooks: dict[str, list[str]] = {}
         for scope in ("-g", "-gw"):
             existing = server.call("show-hooks", scope)
             hooks[scope] = []
@@ -217,16 +218,18 @@ def install(original: Server) -> None:
         data = dict(epoch=server.epoch, hooks=hooks, session_side=session_side, keys=dict.fromkeys(keys, ""),
                     watch=schedule.dispatch(server, True),
                     formats={}, warnings=warnings)
+        registration = None
         if setting(original, "resurrect", "off") == "on":
-            data["resurrect"] = resurrect.registration(original)
+            registration = resurrect.registration(original)
+            data["resurrect"] = registration
         inactive = replace(original, epoch="")
         save(inactive, data)
         inactive.publish(f"set -s @am_epoch {server.epoch}", f"set -s @am_backend {backend}",
                          "set -s @am_clock '%s'")
         if not server.current():
             raise TmuxError("server changed during install")
-        if data.get("resurrect"):
-            resurrect.apply(server, data["resurrect"])
+        if registration:
+            resurrect.apply(server, registration)
         if sidebar_enabled:
             server.publish(f"set -s @am_side_config {side.token()}",
                            "set -s @am_session_side 1")

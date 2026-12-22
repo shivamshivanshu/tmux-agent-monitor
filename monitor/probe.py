@@ -3,8 +3,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from . import install, inventory, schedule
 from .tmux import Server, TmuxError

@@ -1,7 +1,7 @@
 import base64
-from dataclasses import replace
 import json
 import unittest
+from dataclasses import replace
 
 from monitor.codec import decode, encode
 from monitor.model import Absent, Evidence, Identity, Kind, PaneState, Phase, Unknown

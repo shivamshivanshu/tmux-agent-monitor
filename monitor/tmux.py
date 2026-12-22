@@ -6,9 +6,9 @@ import selectors
 import stat
 import subprocess
 import time
+from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
-from typing import Iterator
 
 from .model import MAX_FRAME, PaneRef, Screen
 

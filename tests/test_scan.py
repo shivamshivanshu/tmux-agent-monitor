@@ -15,7 +15,10 @@ class ScanTest(TmuxTest):
         self.s.agent("claude", CLAUDE)
         frame = self.s.agent("codex", WORK, "%1")
         self.s.cli("install")
-        marks = lambda: self.s.run("display", "-p", "#{P:#{@am_mark}}")
+
+        def marks() -> str:
+            return self.s.run("display", "-p", "#{P:#{@am_mark}}")
+
         eventually(lambda: marks() == "WR")
         self.s.run("set", "-pt", "%1", "@am_record", "v1_broken\tbad\nrecord")
         self.s.cli("scan")
@@ -38,7 +41,10 @@ class ScanTest(TmuxTest):
         self.s.cli("install")
         self.s.wait_for_bootstrap()
         frame = self.s.agent("codex", WAIT)
-        mark = lambda: self.s.run("display", "-p", "#{@am_mark}")
+
+        def mark() -> str:
+            return self.s.run("display", "-p", "#{@am_mark}")
+
         eventually(lambda: mark() == "W")
         frame.write_text(IDLE)
         eventually(lambda: mark() == "D", 5)
