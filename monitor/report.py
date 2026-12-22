@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from . import codec, inventory, process, schedule
 from .agents import AGENTS
-from .model import Event, Hint, Identity, Kind, PaneState, Unknown, WaitReason
+from .model import Event, Hint, Identity, Kind, PaneState, Phase, Unknown, WaitReason
 from .tmux import Server, TmuxError
 
 CONNECT_BUDGET = 0.2
@@ -53,10 +53,14 @@ def merge(prior: PaneState | None, inbox: Hint | None, new: Hint) -> Hint | None
             return None
     elif prior and prior.closed:
         return None
+    waiting = (inbox.event.requests_attention if inbox
+               else prior is not None and (prior.held or prior.phase) == Phase.WAITING)
+    if new.event == Event.NOTIFY and waiting:
+        return None
     if new.event == Event.STOP:
         if not new.session:
             return None
-        if not new.turn and not (new.kind == Kind.CLAUDE and session == new.session):
+        if not new.turn and not (AGENTS[new.kind].TURNLESS_STOP and session == new.session):
             return None
     # A prompt or progress between two waits starts a new episode even within one scan.
     resumed = new.event.requests_attention and inbox and inbox.event == Event.TOOL
@@ -79,10 +83,6 @@ def submit(agent: str, event: str, session_id: str | None, turn_id: str,
         kind = Kind(agent)
         capture_only = event == "SessionStart"
         action = Event.PROMPT if capture_only else Event(event)
-        if action == Event.INTERRUPT and kind != Kind.CODEX:
-            return
-        if action.requests_attention and action != AGENTS[kind].ATTENTION_EVENT:
-            return
         deadline = revision / 1_000_000_000 + REPORT_BUDGET
         server = Server.connect(deadline=min(deadline, time.monotonic() + CONNECT_BUDGET))
         if not server.epoch:

@@ -44,9 +44,8 @@ class Reports(unittest.TestCase):
             self.assertIsNone(report.pending(token, EPOCH, OWNER, None))
         for bad in (replace(PROMPT, reason=WaitReason.PERMISSION), replace(PROMPT, event=Event.NOTIFY),
                     replace(PROMPT, acknowledged=True), replace(STOP, previous_turn="bad"),
-                    replace(PROMPT, kind=Kind.CLAUDE, event=Event.REQUEST),
-                    replace(PROMPT, kind=Kind.CLAUDE, event=Event.INTERRUPT),
-                    replace(PROMPT, kind=Kind.CLAUDE, event=Event.NOTIFY, reason=WaitReason.APPROVAL)):
+                    replace(PROMPT, event=Event.REQUEST), replace(PROMPT, kind=Kind.CLAUDE, event=Event.NOTIFY),
+                    replace(PROMPT, event=Event.NOTIFY, reason=WaitReason.PERMISSION)):
             with self.assertRaises(ValueError):
                 codec.encode_hint(bad)
 
@@ -139,6 +138,38 @@ class Reports(unittest.TestCase):
                 self.assertIsNone(report.merge(done, None, replay))
                 reopen = report.merge(done, None, replace(prompt, revision=3 * 10**9))
                 self.assertIsNotNone(report.merge(done, reopen, replay))
+
+    def test_turnless_interrupt_closes_every_open_phase_without_unread(self) -> None:
+        for kind in Kind:
+            owner = replace(OWNER, kind=kind)
+            prompt = replace(PROMPT, kind=kind, turn="")
+            ask = replace(prompt, event=Event.REQUEST, reason=WaitReason.QUESTION, revision=2 * 10**9)
+            cancel = replace(prompt, event=Event.INTERRUPT, revision=3 * 10**9)
+            working = reduce.step(None, owner, False, 1, prompt)
+            waiting = reduce.step(working, owner, False, 2, report.merge(working, None, ask))
+            for prior, inbox in ((working, None), (waiting, None), (working, ask)):
+                with self.subTest(kind=kind, prior=prior.phase, inbox=inbox):
+                    closed = report.merge(prior, inbox, cancel)
+                    state = reduce.step(prior, owner, False, 3, closed)
+                    self.assertEqual((state.mark, state.rule, state.closed), ("", "interrupt", True))
+                    for event in (Event.TOOL, Event.NOTIFY, Event.STOP):
+                        late = replace(cancel, event=event, revision=4 * 10**9)
+                        self.assertIsNone(report.merge(state, None, late))
+                        self.assertIsNone(report.merge(prior, closed, late))
+
+    def test_reminder_keeps_the_first_reason_and_opens_a_wait_only_when_none_is_active(self) -> None:
+        owner = replace(OWNER, kind=Kind.CLAUDE)
+        prompt = replace(PROMPT, kind=Kind.CLAUDE, turn="")
+        ask = replace(prompt, event=Event.REQUEST, reason=WaitReason.QUESTION, revision=2 * 10**9)
+        remind = replace(prompt, event=Event.NOTIFY, reason=WaitReason.PERMISSION, revision=4 * 10**9)
+        working = reduce.step(None, owner, False, 1, prompt)
+        waiting = reduce.step(working, owner, False, 2, report.merge(working, None, ask))
+        suspended = reduce.step(waiting, replace(owner, stopped=True), False, 3)
+        for prior, inbox in ((waiting, None), (suspended, None), (working, ask)):
+            self.assertIsNone(report.merge(prior, inbox, remind))
+        self.assertEqual(report.merge(working, None, remind).rule, "permission")
+        parallel_tool = report.merge(waiting, None, replace(prompt, event=Event.TOOL, revision=3 * 10**9))
+        self.assertEqual(report.merge(waiting, parallel_tool, remind).rule, "permission")
 
     def test_session_end_releases_only_matching_session(self) -> None:
         end = replace(STOP, event=Event.END)
@@ -239,12 +270,31 @@ class Delivery(TmuxTest):
                         self.hook(agent, "PostToolUse", detached=detached)
                         scan.reconcile(server, "event")
                         self.assertEqual(self.get("mark"), "R")
-                        terminal = "Interrupt" if agent == Kind.CODEX else "Stop"
+                        terminal = "Interrupt" if detached else "Stop"
                         self.hook(agent, terminal, detached=detached)
                         scan.reconcile(server, "event")
                         state = codec.decode(self.get("record"))
                         self.assertEqual(state.rule, terminal.lower())
-                        self.assertEqual(state.mark, "" if agent == Kind.CODEX else "D")
+                        self.assertEqual(state.mark, "" if detached else "D")
+
+    def test_claude_question_label_and_failed_tool_progress(self) -> None:
+        self.s.run("set", "-s", "@am_epoch", EPOCH, ";", "set", "-s", "@am_queued", "1")
+        server = Server.connect(self.s.socket)
+        self.agent("claude")
+        with server.writer():
+            def rule_after(event: str, **fields: str) -> str:
+                self.hook("claude", event, detached=True, turn_id="", **fields)
+                scan.reconcile(server, "event")
+                return codec.decode(self.get("record")).rule
+
+            self.assertEqual(rule_after("UserPromptSubmit"), "userpromptsubmit")
+            self.assertEqual(rule_after("PermissionRequest", tool_name="Bash"), "userpromptsubmit")
+            self.assertEqual(rule_after("PermissionRequest", tool_name="AskUserQuestion"), "question")
+            self.assertEqual(rule_after("Notification", notification_type="permission_prompt"), "question")
+            self.assertEqual(rule_after("PostToolUse", tool_name="AskUserQuestion"), "posttooluse")
+            self.assertEqual(rule_after("Notification", notification_type="permission_prompt"), "permission")
+            self.assertEqual(rule_after("PostToolUseFailure", tool_name="Bash"), "posttooluse")
+            self.assertEqual(self.get("mark"), "R")
 
     def test_untrusted_reports_and_contention(self) -> None:
         self.agent()
@@ -306,7 +356,7 @@ class Delivery(TmuxTest):
             before = self.get("inbox")
             self.assertTrue(before)
             self.assertNotIn(b"private", base64.urlsafe_b64decode(before[3:] + "==="))
-            self.send("PermissionRequest")
+            self.hook("codex", "PermissionRequest", session_id="private session", turn_id="private turn")
             self.assertEqual(codec.decode_hint(self.get("inbox")).rule, "approval")
             self.hook("claude", "Notification", "%1", notification_type="permission_prompt")
         eventually(lambda: self.get("mark") == "W" and self.get("mark", "%1") == "W")

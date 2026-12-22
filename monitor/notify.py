@@ -15,8 +15,9 @@ from .tmux import Server, TmuxError, inherited
 ALERT_OWNER = "@agent-monitor-alert-owner"
 MAX_INPUT = 1 << 20
 MAX_TOAST = 512
-STATES = {"capture": ("SessionStart",), "busy": (Event.PROMPT, Event.TOOL), "done": (Event.STOP,),
-          "interrupt": (Event.INTERRUPT,), "clear": (Event.END,)}
+CAPTURE = "SessionStart"
+ROUTES = {"capture": (CAPTURE,), "busy": (Event.PROMPT, Event.TOOL), "wait": (Event.REQUEST,),
+          "done": (Event.STOP,), "interrupt": (Event.INTERRUPT,), "clear": (Event.END,)}
 
 
 @dataclass(frozen=True)
@@ -47,35 +48,34 @@ def parse(argv: list[str], raw: bytes) -> Hook | None:
         return None
     if not isinstance(data, dict) or data.get("agent", agent) != agent:
         return None
-    event = data.get("hook_event_name", "")
+    name = data.get("hook_event_name", "")
     session = data.get("session_id", "")
     turn = data.get("turn_id", "")
-    if not isinstance(event, str) or not isinstance(turn, str):
+    if not isinstance(name, str) or not isinstance(turn, str):
+        return None
+    event = adapter.EVENTS.get(name, CAPTURE if name == CAPTURE else "")
+    if name and not event:
         return None
     if not isinstance(session, str):
-        if event not in ("SessionStart", Event.END, Event.PROMPT):
+        if event not in (CAPTURE, Event.END, Event.PROMPT):
             return None
         session = None
     reason = None
-    if "notification_type" in data:
-        subtype = data["notification_type"]
-        if argv or not isinstance(subtype, str) or subtype not in adapter.NOTIFICATION_TYPES:
+    if event in (Event.REQUEST, Event.NOTIFY):
+        reason = adapter.wait_reason(data)
+        if reason is None:
             return None
-        reason = adapter.NOTIFICATION_TYPES[subtype]
     nested = any(data.get(key) for key in ("agent_id", "agent_type", "subagent_id"))
     if argv:
-        if event not in STATES.get(argv[0], ()) or (event == Event.INTERRUPT and agent != Kind.CODEX):
+        if event not in ROUTES.get(argv[0], ()):
             return None
-        return Hook(agent, event, session, turn, "", top_level=not nested)
+        return Hook(agent, event, session, turn, "", reason, top_level=not nested)
 
     cwd = data.get("cwd", "")
     message = data.get("message", "")
     if not isinstance(cwd, str) or not isinstance(message, str):
         return None
-    if "hook_event_name" not in data:
-        if not message:
-            return None
-    elif event != adapter.ATTENTION_EVENT or (adapter.NOTIFICATION_TYPES and reason is None):
+    if event != adapter.TOAST_EVENT and (name or not message or "notification_type" in data):
         return None
 
     label = os.path.basename(cwd)

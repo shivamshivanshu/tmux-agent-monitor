@@ -5,12 +5,21 @@ from dataclasses import replace
 
 from monitor import codec, report
 from monitor.codec import decode, encode
-from monitor.model import Absent, Event, Hint, Identity, Kind, Phase, Unknown
+from monitor.model import (
+    Absent,
+    Event,
+    Hint,
+    Identity,
+    Kind,
+    Phase,
+    Unknown,
+    WaitReason,
+)
 from monitor.reduce import step
 
 OWNER = Identity(Kind.CODEX, "a" * 32, 2, 2, "native")
 PROMPT = Hint("1" * 24, OWNER.fingerprint, OWNER.kind, 1, Event.PROMPT, "b" * 32, "c" * 32)
-WAIT = replace(PROMPT, event=Event.REQUEST, revision=2)
+WAIT = replace(PROMPT, event=Event.REQUEST, revision=2, reason=WaitReason.APPROVAL)
 STOP = replace(PROMPT, event=Event.STOP, revision=3)
 WORKING = step(None, OWNER, False, 100, PROMPT)
 WAITING = step(WORKING, OWNER, False, 101, WAIT)

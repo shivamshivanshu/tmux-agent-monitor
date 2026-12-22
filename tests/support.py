@@ -169,7 +169,7 @@ class Scratch:
             assert isinstance(owner, Identity), owner
             prior = codec.decode(ref.record)
             inbox = report.pending(ref.inbox, server.epoch, owner, prior)
-            reason = WaitReason.PERMISSION if event == Event.NOTIFY else None
+            reason = {Event.REQUEST: WaitReason.APPROVAL, Event.NOTIFY: WaitReason.PERMISSION}.get(event)
             new = Hint(server.epoch, owner.fingerprint, owner.kind, time.monotonic_ns(), event,
                        codec.digest_id("session"), codec.digest_id(turn), reason=reason)
             hint = report.merge(prior, inbox, new)

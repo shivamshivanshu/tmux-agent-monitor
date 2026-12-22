@@ -168,6 +168,4 @@ class Hint:
 
     @property
     def rule(self) -> str:
-        if self.event == Event.REQUEST:
-            return WaitReason.APPROVAL.value
         return self.reason.value if self.reason else self.event.value.lower()

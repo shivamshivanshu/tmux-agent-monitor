@@ -8,8 +8,11 @@ SKIP = {"exec", "e", "app-server", "mcp-server", "review", "login", "logout", "s
 
 class Agent(Protocol):
     KIND: Kind
-    ATTENTION_EVENT: Event
-    NOTIFICATION_TYPES: dict[str, WaitReason]
+    EVENTS: dict[str, Event]
+    TOAST_EVENT: Event
+    TURNLESS_STOP: bool
+
+    def wait_reason(self, payload: dict) -> WaitReason | None: ...
 
     def is_headless(self, flags: list[str]) -> bool: ...
 

@@ -73,8 +73,9 @@ def submit(agent, event, session, turn, reason, *, top_level, revision):
             hooks = self.registrations(agent)
             expected = {"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd",
                         request["hook_event_name"]}
-            if agent == "codex":
-                expected.add("Interrupt")
+            expected.add("Interrupt")
+            if agent == "claude":
+                expected |= {"PostToolUseFailure", "PermissionRequest"}
             self.assertEqual(set(hooks), expected)
             for event, groups in hooks.items():
                 with self.subTest(agent=agent, event=event):
@@ -83,16 +84,21 @@ def submit(agent, event, session, turn, reason, *, top_level, revision):
                         self.assertEqual(group["matcher"], "permission_prompt|elicitation_dialog")
                     hook, = group["hooks"]
                     self.assertEqual(hook["type"], "command")
+                    question = agent == "claude" and event == "PermissionRequest"
+                    if question:
+                        self.assertEqual(group["matcher"], "AskUserQuestion")
                     attention = event == request["hook_event_name"]
-                    payload = request if attention else {"hook_event_name": event}
+                    payload = request if attention else {"hook_event_name": event, "tool_name": "AskUserQuestion"}
                     data = dict(payload, session_id="s", turn_id="t", tool_input={"private": "x"})
                     stdout = self.invoke(["sh", "-c", hook["command"]], data, self.output)
                     if attention:
                         self.assertEqual(json.loads(stdout), {"terminalSequence": osc.decode()})
                     else:
                         self.assertEqual(stdout, b"")
-                    reason = "permission" if event == "Notification" else None
-                    self.assertEqual(json.loads(self.calls.read_text()), [agent, event, "s", "t", reason])
+                    reason = {"claude": "permission", "codex": "approval"}[agent] if attention else None
+                    reported = "PostToolUse" if event == "PostToolUseFailure" else event
+                    self.assertEqual(json.loads(self.calls.read_text()),
+                                     [agent, reported, "s", "t", "question" if question else reason])
                     self.calls.write_text("")
 
     def test_exclusive_override_and_checkout_precedence(self) -> None:
@@ -141,7 +147,9 @@ def submit(agent, event, session, turn, reason, *, top_level, revision):
             ([], dict(ASK, session_id={})), ([], dict(message="legacy", notification_type="idle")),
             ([], dict(hook_event_name="Notification")), ([], PERMISSION), (["--agent", "codex"], ASK),
             (["busy"], dict(hook_event_name="Stop")), (["done"], dict(hook_event_name="SessionEnd")),
-            (["clear"], ASK), (["--agent", "other"], ASK), (["unknown"], ASK),
+            (["clear"], ASK), (["--agent", "other"], ASK), (["unknown"], ASK), (["wait"], ASK),
+            (["wait"], PERMISSION), ([], dict(PERMISSION, tool_name="AskUserQuestion")),
+            (["--agent", "codex", "busy"], dict(hook_event_name="PostToolUseFailure")),
         ):
             with self.subTest(args=args, data=data):
                 self.assertIsNone(parse(args, json.dumps(data).encode()))
