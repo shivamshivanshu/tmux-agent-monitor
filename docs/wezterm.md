@@ -63,14 +63,19 @@ The payload follows the [agent feed v1 contract](agent-feed-v1.md), including it
 On macOS the publisher budgets 1,024 bytes for a complete terminal write,
 including the OSC prefix and terminator. Counts cover the whole server.
 Detail keeps the longest prefix of priority rows that fits and includes
-the rest in `omitted`. If no row fits, it sends a summary. A busy output
-queue defers a snapshot to the next settled scan. The check is advisory
-because another writer can fill the queue before the write. A clear is
-best effort and is never retried after consent ends.
+the rest in `omitted`. If no row fits, it sends a summary. The queue
+check is advisory because another writer can fill it before the write.
+
+If the macOS queue lacks space or a write would block before sending any
+bytes, the monitor waits 5 ms and retries a snapshot or clear once. It
+rechecks consent and the terminal before retrying. A timed operation
+needs at least 55 ms left in its shared 250 ms budget to start the wait.
+Persistent pressure defers a snapshot to the next settled scan. A clear
+is best effort and is never retried after consent ends.
 
 Off, detail downgrade, reload and disable attempt a verified empty-value
 clear. There is no write to a detached tty. The monitor checks attachment,
-owner and device before one nonblocking write through the same open descriptor.
+owner and device before each nonblocking write through the same open descriptor.
 A detach can still race the final check because tmux clients do not take the
 monitor's writer lock. Terminal output may interleave. Backpressure or
 hangup can lose frames. A positive short write can leave an unterminated

@@ -1,6 +1,7 @@
 """Opt-in snapshots for individual tmux client terminals."""
 
 import base64
+import errno
 import fcntl
 import hashlib
 import os
@@ -121,6 +122,8 @@ def frames(rows: list[Row], server_id: str, seq: int, now: float, *,
 
 MAX_CLIENTS = 8
 BUDGET = 0.25
+RETRY_DELAY = 0.005
+RETRY_RESERVE = 0.050
 TTY = r"/dev/(?:pts/[0-9]{1,10}|tty[A-Za-z0-9]{1,16})"
 CLIENT = re.compile(rf"{TTY}:[0-9]{{1,10}}:[0-9]{{1,20}}:{TTY}")
 CLIENTS = ("list-clients", "-f", "#{==:#{client_control_mode},0}", "-F",
@@ -225,23 +228,40 @@ def deliver(server: Server, feed: Feed, entry: Attachment, frame: bytes) -> int:
 
 
 def write_frame(server: Server, reserved: Feed, entry: Attachment, frame: bytes) -> int:
+    def attempt(fd: int) -> int | None:
+        """Only known zero-byte backpressure returns None."""
+        if (not os.isatty(fd) or device(os.fstat(fd)) != entry.device
+                or device(os.lstat(entry.tty)) != entry.device):
+            return 0
+        # Match the complete reservation and client after opening, including for clears.
+        check = "#{&&:" + server.guard + "," + ENABLED + "}"
+        reply = server.call(*CLIENTS, ";", "display", "-p", check, ";", "show", "-sqv", OPTION)
+        clients, _, token = reply.partition("\n1\n")
+        if token != reserved.token(server.epoch) or clients.splitlines().count(entry.client) != 1:
+            return 0
+        if sys.platform == "darwin":
+            queued, = struct.unpack("i", fcntl.ioctl(fd, termios.TIOCOUTQ, bytes(4)))
+            if queued + len(frame) > DARWIN_TTY_CAPACITY:
+                return None
+        server.timeout()
+        try:
+            return os.write(fd, frame)
+        except OSError as error:
+            if error.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                return None
+            raise
+
     try:
         fd = os.open(entry.tty, os.O_WRONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_NOFOLLOW)
         try:
-            if (not os.isatty(fd) or device(os.fstat(fd)) != entry.device
-                    or device(os.lstat(entry.tty)) != entry.device):
+            written = attempt(fd)
+            if written is not None:
+                return written
+            if not frame.startswith(PREFIX) or server.timeout() < RETRY_DELAY + RETRY_RESERVE:
                 return 0
-            # Match the complete reservation and client after opening, including for clears.
-            check = "#{&&:" + server.guard + "," + ENABLED + "}"
-            reply = server.call(*CLIENTS, ";", "display", "-p", check, ";", "show", "-sqv", OPTION)
-            clients, _, token = reply.partition("\n1\n")
-            if token != reserved.token(server.epoch) or clients.splitlines().count(entry.client) != 1:
-                return 0
-            if sys.platform == "darwin":
-                queued, = struct.unpack("i", fcntl.ioctl(fd, termios.TIOCOUTQ, bytes(4)))
-                if queued + len(frame) > DARWIN_TTY_CAPACITY:
-                    return 0
-            return os.write(fd, frame)
+            time.sleep(RETRY_DELAY)
+            server.timeout()
+            return attempt(fd) or 0
         finally:
             try:
                 os.close(fd)

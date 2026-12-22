@@ -1,7 +1,10 @@
 import base64
+import errno
 import json
 import os
 import re
+import select
+import struct
 import subprocess
 import sys
 import time
@@ -11,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 
 from monitor import codec, inventory, scan, schedule, wezterm
 from monitor.model import Event, Kind, PaneRef, PaneState, Phase, Row
@@ -114,11 +117,14 @@ def read(client: Terminal) -> list[dict | None]:
 
 def read_during(action: Callable[[], object], *clients: Terminal) -> list[list[dict | None]]:
     buffers = [bytearray() for _ in clients]
+    masters = [client.master for client in clients]
     with ThreadPoolExecutor(max_workers=1) as pool:
         task = pool.submit(action)
         while not task.done():
+            ready, _, _ = select.select(masters, [], [], 0.01)
             for client, data in zip(clients, buffers):
-                data.extend(client.read(0.01))
+                if client.master in ready:
+                    data.extend(client.read(0))
         task.result()
     return [messages(bytes(data) + client.read(0.05)) for client, data in zip(clients, buffers)]
 
@@ -317,6 +323,107 @@ class PublisherTest(TmuxTest):
             self.assertFalse(wezterm.load(self.server).clients[0].pending)
         finally:
             os.close(fd)
+
+    def test_transient_queue_pressure_rechecks_before_writing(self) -> None:
+        self.scan()
+        self.client.read()
+        for second in (0, wezterm.DARWIN_TTY_CAPACITY):
+            queue = [struct.pack("i", n) for n in (wezterm.DARWIN_TTY_CAPACITY, second)]
+            with (patch.object(wezterm, "sys", platform="darwin"),
+                  patch.object(wezterm.fcntl, "ioctl", side_effect=queue) as check,
+                  patch.object(os, "write", wraps=os.write) as write):
+                self.assertEqual(self.opt("summary"), "summary queued" if second else "summary")
+                self.assertEqual(check.call_count, 2)
+                self.assertEqual(write.call_count, int(not second))
+            self.assertEqual(wezterm.load(self.server).clients[0].pending, bool(second))
+            self.fire()
+            self.assertEqual(len(read(self.client)), 1)
+            self.opt("off")
+            self.assertEqual(read(self.client), [None])
+
+    def test_configure_clear_retries_would_block(self) -> None:
+        self.opt("detail")
+        self.client.read()
+        with (patch.object(wezterm, "sys", platform="linux"),
+              patch.object(os, "write", wraps=os.write,
+                           side_effect=[BlockingIOError(errno.EAGAIN, "busy"), DEFAULT]) as write,
+              patch.object(wezterm, "time") as clock):
+            self.assertEqual(self.opt("off"), "off")
+            clock.sleep.assert_called_once_with(0.005)
+            self.assertEqual(write.call_count, 2)
+            self.assertEqual(write.call_args_list[0], write.call_args_list[1])
+        self.assertEqual(read(self.client), [None])
+
+    def test_would_block_rechecks_consent_and_attachment(self) -> None:
+        tty = self.client.name
+        slave = os.open(tty, os.O_RDWR | os.O_NOCTTY)
+        self.addCleanup(os.close, slave)
+        for change in (lambda: self.s.run("set", "-s", "@am_wezterm_enabled", "0"),
+                       lambda: self.s.run("set", "-su", "@am_wezterm"),
+                       lambda: self.reattach(tty, slave)):
+            self.opt("summary")
+            with (patch.object(wezterm, "sys", platform="linux"),
+                  patch.object(os, "write", side_effect=BlockingIOError(errno.EAGAIN, "busy")) as write,
+                  patch.object(wezterm, "time") as clock):
+                clock.sleep.side_effect = lambda delay: change()
+                self.assertEqual(self.opt("off"), "off")
+                clock.sleep.assert_called_once()
+                write.assert_called_once()
+
+    def test_no_retry_for_ambiguous_error_short_write_or_alert(self) -> None:
+        self.opt("summary")
+        feed = wezterm.load(self.server)
+        entry, = feed.clients
+        for frame, outcome in ((wezterm.CLEAR, BlockingIOError()), (wezterm.CLEAR, InterruptedError()),
+                               (wezterm.CLEAR, OSError(errno.EIO, "error")), (wezterm.CLEAR, 6),
+                               (b"\033]9;alert\a", BlockingIOError(errno.EAGAIN, "busy"))):
+            with (self.subTest(outcome=outcome), self.server.writer(),
+                  patch.object(wezterm, "sys", platform="linux"),
+                  patch.object(os, "write", side_effect=[outcome]) as write,
+                  patch.object(wezterm, "time") as clock):
+                self.assertEqual(wezterm.deliver(self.server, feed, entry, frame),
+                                 outcome if isinstance(outcome, int) else 0)
+                write.assert_called_once()
+                clock.sleep.assert_not_called()
+
+    def test_retry_deadline_and_reservation(self) -> None:
+        server = replace(self.server, deadline=wezterm.BUDGET)
+        call = Server.call
+        for stage in ("low", "sleep", "validation"):
+            self.opt("summary")
+            feed = wezterm.load(self.server)
+            entry, = feed.clients
+            with (self.subTest(stage=stage), self.server.writer(), patch("monitor.tmux.time") as clock,
+                  patch.object(wezterm, "sys", platform="linux"), patch.object(wezterm, "time") as timer):
+                clock.monotonic.return_value = 0
+
+                def blocked(fd: int, data: bytes) -> int:
+                    if stage == "low":
+                        clock.monotonic.return_value = wezterm.BUDGET - 0.054
+                    raise BlockingIOError(errno.EAGAIN, "busy")
+
+                def pause(delay: float) -> None:
+                    if stage == "sleep":
+                        clock.monotonic.return_value = wezterm.BUDGET
+
+                def validate(instance: Server, *args: str) -> str:
+                    result = call(instance, *args)
+                    if args[0] == "list-clients" and stage == "validation" and timer.sleep.called:
+                        clock.monotonic.return_value = wezterm.BUDGET
+                    return result
+
+                timer.sleep.side_effect = pause
+                with patch.object(os, "write", side_effect=blocked) as write, patch.object(Server, "call", validate):
+                    if stage == "low":
+                        self.assertEqual(wezterm.deliver(server, feed, entry, wezterm.CLEAR), 0)
+                        timer.sleep.assert_not_called()
+                        self.assertEqual(wezterm.load(self.server), feed)
+                    else:
+                        with self.assertRaisesRegex(TmuxError, "report timeout"):
+                            wezterm.deliver(server, feed, entry, wezterm.CLEAR)
+                        timer.sleep.assert_called_once()
+                        self.assertFalse(wezterm.load(self.server).clients)
+                    write.assert_called_once()
 
     def test_only_blocked_recipient_retries_on_next_scan(self) -> None:
         self.scan()
