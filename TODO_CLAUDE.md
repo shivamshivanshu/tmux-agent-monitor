@@ -1,7 +1,22 @@
 # Claude: known limits and test notes
 
 Stress tested on 2026-12-22 with Claude Code 2.1.354, tmux 3.8a and macOS.
-The bugs found then are fixed. The Codex report moved to [TODO.md](TODO.md).
+All Claude bugs found then are fixed. Nothing here is open for Codex: its report moved to
+[TODO.md](TODO.md#open-for-codex).
+
+## Done
+
+Checked live on 2026-12-22, 16 of 16 checks each with `claude` and with a wrapper that `exec`s it. The wrapper run
+came before the final cleanup commit `5f028a9`.
+
+| Bug | Result now | Commit |
+|---|---|---|
+| Esc or "No" left RUN or WAIT | IDLE in about 0.5s, from the `Interrupt` hook | `1d06e73` |
+| A failed command after approval stayed on WAIT | RUN in 0.6s, from `PostToolUseFailure` | `1d06e73` |
+| Questions showed late and as `permission` | WAIT at once as `question`, from `PermissionRequest` | `1d06e73` |
+| Reload forgot live state | WAIT and unread marks are kept | `85d6d57` |
+
+The installed Claude plugin must be refreshed to 1.1.0 on each host, and Claude restarted, to get the new hooks.
 
 ## Known limits
 

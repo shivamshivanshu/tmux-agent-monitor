@@ -1,8 +1,33 @@
 # Hook reliability follow-up
 
 Found on 2026-12-22 with macOS 27.2.1 arm64, tmux 3.8a and Python 3.14.11.
-The remaining items concern Codex only. Claude limits that remain are in
-[TODO_CLAUDE.md](TODO_CLAUDE.md).
+The Claude and shared bugs are fixed. **Two Codex items are open**, below.
+Claude's results and remaining limits are in [TODO_CLAUDE.md](TODO_CLAUDE.md).
+
+## Done
+
+| Bug | Fix | Commit |
+|---|---|---|
+| Reports timed out when many agents were busy | Hooks read their ancestors through libproc, not `ps` | `df50266` |
+| A prompt containing `--help` or `-p` hid the agent | Arguments keep their boundaries on macOS | `df50266` |
+| Reload erased status and pending events | Kept when the process still matches | `85d6d57` |
+| A slow check disconnected WezTerm or lost an alert | The reservation is released with fresh time, and alerts are confirmed before they are recorded | `8e1d598` |
+| Claude cancellation, failed commands and question labels | Each agent declares its own events | `1d06e73` |
+
+These fixes also cover Codex, but only simulated Codex agents were tested.
+No live Codex session was run after them.
+
+## Before starting on Codex
+
+- Everything specific to Codex is in [monitor/agents/codex.py](monitor/agents/codex.py): `EVENTS` maps hook
+  names to events, `wait_reason` decides whether a request is a wait, `TOAST_EVENT` names the event that may
+  toast, and `COMMANDS` lists the subcommands that are not interactive. Avoid Codex branches in shared code.
+- When `wait_reason` returns `None`, the hook changes no status and sends no toast.
+- The [Codex manifest](plugins/codex/hooks/hooks.json) was left unchanged on purpose. Codex ties trust to each
+  hook command, so an edited command needs a new review in `/hooks`.
+- Codex sends turn IDs. `TURNLESS_STOP` is false, so a `Stop` without one is ignored.
+
+## Open for Codex
 
 | Priority | Finding | What a user sees |
 |---|---|---|
@@ -31,10 +56,15 @@ Check mark, watch and captured OSC 9 count separately.
 
 **Known.** Codex's source runs `PermissionRequest` before the automatic
 reviewer or the approval prompt. The payload does not name the reviewer, and
-no event reports the decision. A fix belongs in `wait_reason` in
-[monitor/agents/codex.py](monitor/agents/codex.py).
+no event reports the decision. This comes from reading the source, not from
+logging a live session. `wait_reason` sees only the payload, so it can fix
+this only if the payload tells the two cases apart. A grace period would need
+a new delay mechanism, because status changes only when a hook fires.
+Claude has the same gap after an approval. It avoids an early WAIT by using
+its delayed `Notification`, and Codex has no such event that we know of.
 
-**Proposed handling.** Confirm which lifecycle events the deployed Codex
+**Proposed handling.** First log every hook payload of a live session through
+an automatic approval, a manual approval, a denial and Esc. Confirm which lifecycle events the deployed Codex
 version emits on auto-approval, denial and cancellation. Prefer an explicit
 decision signal when available. Otherwise document the ambiguity and consider
 a configurable Codex-only grace period. A longer wait delays real requests
@@ -47,7 +77,8 @@ parsing.
 **Deployment gap.** The local TPM checkout ships seven Codex routes.
 The installed Codex hook plugin 1.0.0 contained six, all matching the
 checkout. Its missing `Interrupt` command passed a synthetic test using
-the checkout's 1.1.0 manifest.
+the checkout's 1.1.0 manifest. The monitor already handles the event, so this
+needs an updated installation, not a code change.
 
 **Verify and resolve.** Compare Codex `/hooks` with the
 [Codex manifest](plugins/codex/hooks/hooks.json). After publishing the
