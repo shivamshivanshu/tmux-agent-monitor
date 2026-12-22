@@ -73,7 +73,7 @@ class MouseInputTest(unittest.TestCase):
                 self.assertEqual([self.read() for _ in expected], expected)
 
     def test_overlong_report_does_not_swallow_later_typing(self) -> None:
-        self.win.get_wch.side_effect = iter("\x1b[<" + "0" * 29 + "7m")
+        self.win.get_wch.side_effect = iter([*"\x1b[<", *("0" * 29), curses.error, "7", "m"])
         with patch.object(picker, "time") as clock:
             clock.monotonic.return_value = 1.0
             self.assertIsNone(self.read())
@@ -85,9 +85,7 @@ class MouseInputTest(unittest.TestCase):
     def test_overlong_then_valid_report(self, clock: Mock) -> None:
         self.win.get_wch.side_effect = iter("\x1b[<" + "0" * 29 + ";1;1M\x1b[<65;2;2M")
         self.assertIsNone(self.read())
-        self.assertEqual(self.win.get_wch.call_count, 32)
-        for _ in ";1;1M":
-            self.assertIsNone(self.read())
+        clock.return_value = 1.030
         self.assertEqual(self.read(), picker.Mouse(1, 1))
 
 

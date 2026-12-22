@@ -182,7 +182,6 @@ class Picker:
         self.toggle = False
         self.next_read = 0.0
         self.pending: deque[str | int] = deque()
-        self.mouse_tail_until = 0.0
         self.groups: dict[str, str] = {}
 
     def matches(self, row: Row) -> bool:
@@ -401,7 +400,7 @@ class Picker:
         deadline = time.monotonic() + ESC_DELAY_MS / 1000
         report = "\x1b"
         try:
-            while len(report) < SGR_LIMIT:
+            while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
@@ -416,16 +415,17 @@ class Picker:
                         self.pending.append(key)
                         return "\x1b"
                 elif key in ("M", "m"):
+                    if len(report) == SGR_LIMIT:
+                        return None
                     return sgr_mouse(report[len(SGR_PREFIX):] + str(key), *win.getmaxyx())
                 elif not isinstance(key, str) or key not in "0123456789;":
                     self.pending.append(key)
                     return None
-                report += str(key)
+                if len(report) < SGR_LIMIT:
+                    report += str(key)
             if len(report) < len(SGR_PREFIX):
                 self.pending.extend(report[1:])
                 return "\x1b"
-            if len(report) == SGR_LIMIT:
-                self.mouse_tail_until = deadline
             return None
         finally:
             win.timeout(timeout)
@@ -438,13 +438,6 @@ class Picker:
         win.timeout(timeout)
         try:
             key = self.pending.popleft() if self.pending else win.get_wch()
-            if self.mouse_tail_until:
-                in_tail = time.monotonic() < self.mouse_tail_until
-                if in_tail and isinstance(key, str) and key in "0123456789;":
-                    return None
-                self.mouse_tail_until = 0.0
-                if in_tail and key in ("M", "m"):
-                    return None
             if key == "\x1b" and use_sgr_mouse():
                 return self.read_escape(win, timeout)
             if key != getattr(curses, "KEY_MOUSE", None):
