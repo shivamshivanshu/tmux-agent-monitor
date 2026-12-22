@@ -18,7 +18,7 @@ query() {
     set -- sh -c '
         reply=$("$@") || exit 1
         printf %s "$reply"
-    ' sh tmux -N -S "$socket" "$@"
+    ' sh "$(command -v tmux)" -N -S "$socket" "$@"
     if timer=$(command -v timeout || command -v gtimeout); then
         set -- "$timer" 2 "$@"
     fi

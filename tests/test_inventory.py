@@ -8,6 +8,9 @@ from tests.support import TmuxTest
 
 
 class InventoryTest(TmuxTest):
+    def test_queries_do_not_look_like_another_server_to_continuum(self) -> None:
+        self.assertFalse(Server.connect(self.s.socket).cmd[0].startswith("tmux"))
+
     def test_scan_snapshot_and_inbox_recheck(self) -> None:
         self.s.run("set", "-s", "@am_cursor", "%1,%0",
                    ";", "set", "-pt", "%0", "@am_record", "x\nscan injected")

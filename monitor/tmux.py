@@ -3,6 +3,7 @@ import hashlib
 import os
 import re
 import selectors
+import shutil
 import stat
 import subprocess
 import time
@@ -13,6 +14,7 @@ from dataclasses import dataclass, replace
 from .model import MAX_FRAME, PaneRef
 
 TIMEOUT = 0.3
+TMUX = shutil.which("tmux") or "tmux"
 
 
 class TmuxError(RuntimeError):
@@ -89,7 +91,7 @@ class Server:
 
     @property
     def cmd(self) -> list[str]:
-        return ["tmux", "-N", "-S", self.socket]
+        return [TMUX, "-N", "-S", self.socket]
 
     def within(self, seconds: float) -> Server:
         return replace(self, deadline=time.monotonic() + seconds)

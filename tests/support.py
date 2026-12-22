@@ -18,7 +18,7 @@ from pathlib import Path
 
 from monitor import codec, inventory, process, report, schedule
 from monitor.model import Event, Hint, Identity, WaitReason
-from monitor.tmux import Server
+from monitor.tmux import TMUX, Server
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "bin/agent-monitor"
@@ -97,12 +97,12 @@ class Scratch:
         self.env = dict(HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / ".config"),
                         PATH=os.environ["PATH"], SHELL="/bin/sh", TERM="xterm-256color",
                         LC_ALL="C.UTF-8")
-        self.cmd = ["tmux", "-N", "-S", self.socket]
+        self.cmd = [TMUX, "-N", "-S", self.socket]
         self.clients: list[Terminal] = []
         self.reaper = start_reaper(self.cmd, self.env)
 
     def start(self, command: str | None = "sleep 600", config: str = "/dev/null") -> None:
-        args = ["tmux", "-S", self.socket, "-f", config, "new-session", "-d", "-s", "first"]
+        args = [TMUX, "-S", self.socket, "-f", config, "new-session", "-d", "-s", "first"]
         if command is not None:
             args.append(command)
         subprocess.run(args, env=self.env, check=True, timeout=8)

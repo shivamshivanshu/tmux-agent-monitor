@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import install, inventory, process, schedule
-from .tmux import Server, TmuxError
+from .tmux import TMUX, Server, TmuxError
 
 
 def require(check: Callable[[], bool], name: str, seconds: float = 4) -> None:
@@ -74,7 +74,7 @@ def probe() -> str:
         env = dict(HOME=home, XDG_CONFIG_HOME=home, PATH=os.environ["PATH"],
                    TMUX_AGENT_MONITOR_PYTHON=sys.executable, SHELL="/bin/sh", TERM="xterm-256color", LC_ALL="C.UTF-8")
         try:
-            subprocess.run(["tmux", "-S", socket, "-f", "/dev/null", "new-session", "-d",
+            subprocess.run([TMUX, "-S", socket, "-f", "/dev/null", "new-session", "-d",
                             "-x", "120", "-y", "30", "while read word; do echo changed; done"],
                            env=env, check=True, timeout=5)
             server = Server.connect(socket)
@@ -83,7 +83,7 @@ def probe() -> str:
             raise TmuxError("probe failed: tmux startup") from error
         finally:
             try:
-                subprocess.run(["tmux", "-N", "-S", socket, "kill-server"], env=env,
+                subprocess.run([TMUX, "-N", "-S", socket, "kill-server"], env=env,
                                stderr=subprocess.DEVNULL, timeout=5)
             except subprocess.TimeoutExpired as error:
                 raise TmuxError("probe failed: tmux cleanup") from error
