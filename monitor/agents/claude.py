@@ -13,6 +13,12 @@ EVENTS: dict[str, Event] = {
 }
 TOAST_EVENT: Event = Event.NOTIFY
 TURNLESS_STOP = True
+VERSIONED_DIR: str | None = ".local/share/claude/versions"
+
+# "agents" and "attach" are interactive.
+COMMANDS = {"accept-program", "auth", "auto-mode", "doctor", "gateway", "import", "install", "logs", "mcp",
+            "plugin", "plugins", "purge", "respawn", "rm", "setup-token", "stop", "kill", "ultrareview",
+            "update", "upgrade"}
 NOTIFICATION_REASONS = {
     "permission_prompt": WaitReason.PERMISSION,
     "elicitation_dialog": WaitReason.QUESTION,
@@ -28,7 +34,8 @@ def wait_reason(payload: dict) -> WaitReason | None:
 
 
 def is_headless(flags: list[str]) -> bool:
-    return any(arg in ("-p", "--print") or arg.startswith("--print=") for arg in flags)
+    return not COMMANDS.isdisjoint(flags[:1]) or any(
+        arg in ("-p", "--print") or arg.startswith("--print=") for arg in flags)
 
 
 def resume_command(chat_id: str) -> list[str]:

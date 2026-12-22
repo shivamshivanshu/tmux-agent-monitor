@@ -91,7 +91,7 @@ def submit(agent: str, event: str, session_id: str | None, turn_id: str,
         initial = inventory.read_pane(server, pane)
         if not initial:
             return
-        owner = process.reporter(initial, kind, server.timeout())
+        owner = process.reporter(initial, kind)
         if not owner:
             return
         with server.writer(inbox=True):
@@ -124,7 +124,7 @@ def submit(agent: str, event: str, session_id: str | None, turn_id: str,
                 if previous is not None:
                     # Fence a failed private write before publishing the status hint.
                     commands.insert(0, f"set -pt {pane} @am_chat_revision {revision}")
-            if commands and owner == process.reporter(ref, kind, server.timeout()):
+            if commands and owner == process.reporter(ref, kind):
                 server.call(*server.pane_write(ref, commands))
                 if previous is not None:
                     resume.remember(server, ref, owner, revision, previous, received, event, session_id or "")

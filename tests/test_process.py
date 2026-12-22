@@ -1,23 +1,30 @@
+import calendar
 import os
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
+from monitor import darwin
 from monitor.inventory import read
 from monitor.model import Absent, Alias, Identity, Kind, PaneRef, Unknown
 from monitor.process import (
+    UNREADABLE,
     Process,
     bsd_snapshot,
     candidates_by_root,
+    darwin_process,
     identify,
-    macos_executable,
     parse_stat,
     recognize,
     reporter,
+    root_key,
     snapshot,
+    start_text,
+    with_arguments,
 )
 from monitor.tmux import Server
 from tests.support import TmuxTest, eventually
@@ -30,12 +37,14 @@ class ProcessTest(TestCase):
 
     def test_reporter_snapshot_limits_terminal_and_uid(self) -> None:
         uid = os.getuid()
-        line = " 11 10 11 11 ttys004 S Tue Dec 22 00:00:00 2026 codex codex"
+        line = " 11 10 11 11 ttys004 S Tue Dec 22 00:00:00 2026 codex   "
         data = f"{uid}{line}\n{uid + 1}{line.replace('11', '12')}\n"
-        with patch("monitor.process.subprocess.run") as run:
+        with (patch("monitor.process.subprocess.run") as run,
+              patch("monitor.process.with_arguments", side_effect=lambda proc: recognize(proc, [proc.name]))):
             run.return_value.stdout = data.encode()
             owners = bsd_snapshot(tty="/dev/ttys004")
-        self.assertEqual(run.call_args.args[0][2:4], ["-t", "/dev/ttys004"])
+        self.assertEqual(run.call_args.args[0][1:3], ["-t", "/dev/ttys004"])
+        self.assertNotIn("args", run.call_args.args[0][-1])
         self.assertEqual(list(owners), [11])
         self.assertEqual(owners[11].kind, Kind.CODEX)
 
@@ -82,7 +91,7 @@ class ProcessTest(TestCase):
         version = "2.1.354"
         binary = Path.home() / ".local/share/claude/versions" / version
         proc = Process(10, 1, 10, "ttys003", 10, "S", "200", version)
-        with patch.object(sys, "platform", "darwin"), patch("monitor.process.macos_executable") as path:
+        with patch.object(sys, "platform", "darwin"), patch("monitor.darwin.executable") as path:
             path.return_value = binary
             owner = identify(ref, {10: recognize(proc, ["claude"])})
             path.assert_called_once_with(10)
@@ -102,33 +111,68 @@ class ProcessTest(TestCase):
         agent = Process(10, 1, 10, "ttys003", 10, "S", "100", "claude")
         child = Process(20, 10, 20, "??", -1, "S", "200", "2.1.354")
         hook = Process(30, 20, 20, "??", -1, "S", "300", "sh")
+        processes = {10: recognize(agent, ["claude"]), 20: replace(child, name="sh"), 30: hook}
         with (patch.object(sys, "platform", "darwin"), patch("monitor.process.os.getppid", return_value=30),
-              patch("monitor.process.macos_executable", return_value=None), patch("monitor.process.bsd_snapshot") as ps):
-            ps.return_value = {10: recognize(agent, ["claude"]), 20: replace(child, name="sh"), 30: hook}
-            self.assertIsInstance(reporter(ref, Kind.CLAUDE, 1), Identity)
-            ps.return_value[20] = recognize(child, ["claude", "-p", "subtask"])
-            self.assertIsNone(reporter(ref, Kind.CLAUDE, 1))
+              patch("monitor.darwin.executable", return_value=None),
+              patch("monitor.process.darwin_process", side_effect=lambda pid, tty: processes.get(pid))):
+            self.assertIsInstance(reporter(ref, Kind.CLAUDE), Identity)
+            for intermediary in (recognize(child, ["claude", "-p", "subtask"]), None,
+                                 replace(child, name="node", evidence=UNREADABLE)):
+                with self.subTest(intermediary=intermediary):
+                    processes[20] = intermediary
+                    self.assertIsNone(reporter(ref, Kind.CLAUDE))
+
+    def test_macos_arguments_follow_process_lifetime(self) -> None:
+        started = calendar.timegm((2026, 12, 2, 3, 4, 5))
+        self.assertEqual(start_text(started), "Wed Dec 2 03:04:05 2026")
+        ref = PaneRef("%0", (), 0, "/dev/ttys003", 10, 80, 24, False)
+        proc = Process(10, 1, 10, "ttys003", 10, "S", start_text(started), "codex")
+        with patch.object(sys, "platform", "darwin"), patch("monitor.process.darwin") as system:
+            system.info.return_value.start = started
+            system.arguments.return_value = ["codex", "explain --help here"]
+            self.assertEqual(with_arguments(proc).kind, Kind.CODEX)
+            system.arguments.return_value = None
+            unreadable = with_arguments(proc)
+            self.assertEqual(identify(ref, {10: unreadable}), Unknown("unverified-launcher"))
+            system.info.return_value.start = started + 1
+            self.assertIsNone(with_arguments(proc))
+            system.info.return_value = None
+            self.assertIsNone(with_arguments(proc))
+            system.arguments.reset_mock()
+            for other in (replace(proc, name="vim"), replace(proc, state="Z")):
+                self.assertEqual(with_arguments(other), other)
+            system.arguments.assert_not_called()
+
+    def test_kernel_argument_layout(self) -> None:
+        count = (3).to_bytes(4, sys.byteorder)
+        raw = count + b"/bin/a b\0\0\0codex\0\0explain -p\0HOME=/private\0"
+        self.assertEqual(darwin.parse_arguments(raw), ["codex", "", "explain -p"])
+        self.assertIsNone(darwin.parse_arguments(count + b"/bin/a\0codex\0cut"))
 
     def test_versioned_linux_process_does_not_probe_macos(self) -> None:
         proc = Process(10, 1, 10, "123", 10, "S", "200", "2.1.354")
-        with patch.object(sys, "platform", "linux"), patch("monitor.process.macos_executable") as path:
+        with patch.object(sys, "platform", "linux"), patch("monitor.darwin.executable") as path:
             self.assertIsNone(recognize(proc, ["claude"]).kind)
             path.assert_not_called()
 
     def test_macos_framework_python_scripts(self) -> None:
         ref = PaneRef("%0", (), 0, "/dev/ttys003", 10, 80, 24, False)
-        prefix = str(os.getuid()).encode() + b" 10 1 10 10 ttys003 S+ Mon Dec 21 21:00:00 2026 Python "
-        exe = b"/Library/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Contents/MacOS/Python "
-        with patch.object(sys, "platform", "darwin"), patch("monitor.process.subprocess.run") as ps:
-            for script, expected in [(b"claude.js", Kind.CLAUDE), (b"codex", Kind.CODEX)]:
-                ps.return_value.stdout = prefix + exe + b"/tmp/scratch/" + script + b" /tmp/frame\n"
+        listing = str(os.getuid()).encode() + b" 10 1 10 10 ttys003 S+ Mon Dec 21 21:00:00 2026 Python\n"
+        exe = "/Library/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Contents/MacOS/Python"
+        with (patch.object(sys, "platform", "darwin"), patch("monitor.process.subprocess.run") as ps,
+              patch("monitor.process.darwin") as system):
+            system.info.return_value.start = calendar.timegm((2026, 12, 21, 21, 0, 0))
+            ps.return_value.stdout = listing
+            for script, expected in [("claude.js", Kind.CLAUDE), ("codex", Kind.CODEX)]:
+                system.arguments.return_value = [exe, "/tmp/with space/" + script, "/tmp/frame"]
                 owner = identify(ref, snapshot([ref]))
                 self.assertIsInstance(owner, Identity)
                 self.assertEqual(owner.kind, expected)
-            for args in (b"-c claude", b"other.py codex", b"claude -p", b"codex exec"):
-                ps.return_value.stdout = prefix + exe + args + b"\n"
+            for args in (["-c", "claude"], ["other.py", "codex"], ["claude", "-p"], ["codex", "exec"]):
+                system.arguments.return_value = [exe, *args]
                 self.assertIsInstance(identify(ref, snapshot([ref])), Absent)
-            ps.return_value.stdout = prefix.replace(b"Python", b"PythonHelper") + exe + b"/tmp/codex\n"
+            ps.return_value.stdout = listing.replace(b"Python", b"PythonHelper")
+            system.arguments.return_value = [exe, "/tmp/codex"]
             self.assertIsInstance(identify(ref, snapshot([ref])), Absent)
 
     def test_candidates_keep_ancestors_on_the_same_tty(self) -> None:
@@ -149,6 +193,35 @@ class ProcessTest(TestCase):
 
 
 class LiveProcessTest(TmuxTest):
+    def test_quoted_flags_in_a_prompt_stay_interactive(self) -> None:
+        script = self.s.home / "with space"
+        script.mkdir()
+        for kind, args, interactive in (
+            ("codex", ["explain --help here"], True), ("claude", ["explain -p here"], True),
+            ("claude", ["review"], True), ("codex", ["--help"], False), ("codex", ["exec", "x"], False),
+            ("claude", ["-p", "x"], False), ("claude", ["mcp"], False),
+        ):
+            with self.subTest(kind=kind, args=args):
+                agent = script / kind
+                agent.write_text("import time; print('ready', flush=True); time.sleep(600)")
+                self.s.respawn_agent("%0", sys.executable, str(agent), *args, ready="ready")
+                ref, = read(Server.connect(self.s.socket))
+                owner = identify(ref, snapshot([ref]))
+                self.assertEqual(isinstance(owner, Identity), interactive, owner)
+
+    @skipUnless(sys.platform == "darwin", "requires macOS process calls")
+    def test_scan_and_hook_agree_on_identity_across_time_zones(self) -> None:
+        self.s.agent("codex", "ready")
+        ref, = read(Server.connect(self.s.socket))
+        scanned = snapshot([ref])[ref.root]
+        self.addCleanup(time.tzset)
+        for zone in ("UTC", "Asia/Kolkata", "America/Chicago"):
+            with patch.dict(os.environ, TZ=zone):
+                time.tzset()
+                self.assertEqual(root_key(darwin_process(ref.root, ref.tty)), root_key(scanned))
+                self.assertEqual(root_key(snapshot([ref])[ref.root]), root_key(scanned))
+        self.assertEqual(darwin_process(ref.root, ref.tty), replace(scanned, state="S"))
+
     @skipUnless(sys.platform == "darwin", "requires macOS proc_pidpath")
     def test_macos_executable_follows_launcher_symlink(self) -> None:
         binary = Path("/bin/sleep")
@@ -156,7 +229,7 @@ class LiveProcessTest(TmuxTest):
         launcher.symlink_to(binary)
         self.s.run("respawn-pane", "-k", str(launcher), "60")
         pid = int(self.s.run("display", "-p", "#{pane_pid}"))
-        eventually(lambda: macos_executable(pid) == binary)
+        eventually(lambda: darwin.executable(pid) == binary)
 
     def test_interpreter_position(self) -> None:
         self.s.agent("claude.js", "ready")

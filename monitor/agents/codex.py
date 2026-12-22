@@ -1,5 +1,4 @@
 from ..model import Event, Kind, WaitReason
-from .base import SKIP
 
 KIND: Kind = Kind.CODEX
 EVENTS: dict[str, Event] = {
@@ -12,6 +11,10 @@ EVENTS: dict[str, Event] = {
 }
 TOAST_EVENT: Event = Event.REQUEST
 TURNLESS_STOP = False
+VERSIONED_DIR: str | None = None
+
+COMMANDS = {"exec", "e", "app-server", "mcp-server", "review", "login", "logout", "sandbox",
+            "mcp", "completion", "apply", "debug", "features", "plugin", "update", "doctor"}
 
 VALUE_OPTIONS = {"-c", "--config", "-m", "--model", "-C", "--cd", "-a", "--ask-for-approval",
                  "-s", "--sandbox", "-p", "--profile", "--add-dir", "--enable", "--disable",
@@ -30,7 +33,7 @@ def is_headless(flags: list[str]) -> bool:
         if arg in VALUE_OPTIONS:
             next(args, None)
         elif not arg.startswith("-"):
-            return arg in SKIP
+            return arg in COMMANDS
     return False
 
 
