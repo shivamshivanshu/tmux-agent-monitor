@@ -37,6 +37,7 @@ class Mouse:
 
 
 ESC_DELAY_MS = 25
+WIDE_ROW = 54
 SGR_PREFIX = "\x1b[<"
 SGR_LIMIT = 32
 
@@ -125,15 +126,34 @@ class Item:
     def position(self) -> str:
         return f"{self.alias.index}.{self.row.ref.index}"
 
-    def line(self, width: int, now: float, shared: bool) -> str:
+    @property
+    def reason(self) -> str:
         state = self.row.state
-        position = f"{self.alias.session}:{self.position}" if shared else self.position
+        return state.rule if state.mark == "W" and state.rule in WAIT else ""
+
+    def address(self, shared: bool) -> str:
+        return f"{self.alias.session}:{self.position}" if shared else self.position
+
+    def elapsed(self, now: float) -> str:
+        return f" {age(int(now - self.row.state.since)):>3}"
+
+    def card(self, width: int, now: float, shared: bool) -> list[str]:
+        position = self.address(shared)
+        space = width - len(position) - 1
+        heading = f" {self.status:4}"
+        for part in (self.elapsed(now), f" {self.row.state.kind}", f" {self.reason}"):
+            if len(heading + part) > space:
+                break
+            heading += part
+        return [f"{heading:{max(0, space)}} {position}", "   " + self.name]
+
+    def line(self, width: int, now: float, shared: bool) -> str:
+        position = self.address(shared)
         status = f" {self.status:4}"
-        if width >= 54:
-            reason = state.rule if state.mark == "W" and state.rule in WAIT else ""
-            status += f" {reason:10}"
-        elapsed = f" {age(int(now - state.since)):>3}"
-        kind = f" {state.kind:6}"
+        if width >= WIDE_ROW:
+            status += f" {self.reason:10}"
+        elapsed = self.elapsed(now)
+        kind = f" {self.row.state.kind:6}"
         name_space = width - len(status + elapsed + position) - 2
         if name_space - len(kind) < 9:
             kind = ""
@@ -162,7 +182,7 @@ class Picker:
         self.mode = mode
         self.labels = labels.Labels(server)
         self.items: list[Item] = []
-        self.visible: list[Item] = []
+        self.targets: list[Item] = []
         self.selected: Item | None = None
         self.first = True
         self.group = False
@@ -242,7 +262,7 @@ class Picker:
     def draw(self, win: curses.window) -> None:
         height, width = win.getmaxyx()
         win.erase()
-        self.visible = []
+        self.targets = []
         if self.colors is None:
             self.colors = palette()
 
@@ -275,16 +295,21 @@ class Picker:
                 line(2, " Select another agent")
         else:
             size = max(0, height - 3)
+            two_line = width - 1 < WIDE_ROW and 2 * len(self.items) <= size
             index = self.items.index(self.selected) if self.selected else 0
             offset = max(0, index - size + 1)
             positions = Counter(item.position for item in self.items)
             now = time.time()
-            self.visible = self.items[offset:offset + size]
-            for y, item in enumerate(self.visible, 1):
+            for item in self.items[offset:offset + size]:
                 style = self.colors.get(item.row.state.mark, 0)
                 if item == self.selected:
                     style |= curses.A_REVERSE
-                line(y, item.line(width - 1, now, positions[item.position] > 1), style)
+                shared = positions[item.position] > 1
+                lines = item.card(width - 1, now, shared) if two_line else [item.line(width - 1, now, shared)]
+                for y, text in enumerate(lines, len(self.targets) + 1):
+                    line(y, text)
+                    win.chgat(y, 0, width - 1, style)
+                self.targets += [item] * len(lines)
             if self.selected and self.selected.detail:
                 line(height - 2, " " + self.selected.detail, curses.A_BOLD)
         footer = " j/k  Enter  ?  Esc"
@@ -305,14 +330,14 @@ class Picker:
                 self.toggle = True
                 return False
         if isinstance(key, Mouse):
-            if self.edit or not self.visible:
+            if self.edit or not self.targets:
                 return False
             if key.scroll:
                 self.move(key.scroll)
                 return False
-            if not 1 <= key.row <= len(self.visible):
+            if not 1 <= key.row <= len(self.targets):
                 return False
-            self.selected = self.visible[key.row - 1]
+            self.selected = self.targets[key.row - 1]
             key = curses.KEY_ENTER
         enter = key in ("\n", "\r", curses.KEY_ENTER)
         if self.edit:

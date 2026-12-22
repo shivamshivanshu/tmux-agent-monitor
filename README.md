@@ -1,7 +1,7 @@
 # tmux-agent-monitor
 
 Find Claude Code and Codex panes across sessions on one tmux server.
-The panel opens automatically and shows each agent on its own row. Press
+The panel opens automatically and shows every agent. Press
 **prefix + B** to toggle it or **prefix + A** to jump to the next agent
 that needs attention. The monitor leaves the tmux status line unchanged.
 
@@ -55,10 +55,12 @@ agent needs approval, permission or an answer when the request is identifiable.
 A selected UNKNOWN row gives the reason detection failed. The list also shows
 time in the current state and adds session IDs to distinguish duplicate rows.
 
-With tmux mouse support enabled, click an agent row to jump or use the
+In a narrow panel each agent takes two lines, state above name, as long as
+they all fit. Otherwise each takes one.
+
+With tmux mouse support enabled, click an agent to jump or use the
 wheel to move the highlight. Scrolling over the sidebar keeps focus in your
-work pane. Saved chats still require Enter. The monitor leaves your mouse
-bindings unchanged.
+work pane. The monitor leaves your mouse bindings unchanged.
 
 Use j/k or arrows, Enter to jump, / to search, Tab to group by
 session, v to preview, n to name and ? for help. Escape or q dismisses in

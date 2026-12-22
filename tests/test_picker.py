@@ -171,8 +171,8 @@ class PickerTest(TmuxTest):
     def test_mouse_click_jumps_in_both_popups(self) -> None:
         self.s.run("set", "-g", "prefix", "C-j")
         self.prepare_mouse_list()
-        for chord, x, y in ((b"\x0aB", 90, 4), (b"\x0aG", 26, 7)):
-            with self.subTest(chord=chord):
+        for chord, x, y in ((b"\x0aB", 90, 5), (b"\x0aB", 90, 6), (b"\x0aG", 26, 7)):
+            with self.subTest(chord=chord, y=y):
                 self.popup(chord, b"RUN")
                 self.c.send(f"\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m".encode())
                 eventually(lambda: not self.overlay())
@@ -240,11 +240,12 @@ class PickerTest(TmuxTest):
         self.c.send(b"\x1b[<64;91;2M")
         self.s.capture_until("%3", "Waiting for approval")
         self.assertEqual(self.s.run("display", "-p", "#{pane_id}"), "%0")
-        self.c.send(b"\x1b[<0;91;3M\x1b[<0;91;3m")
-        eventually(lambda: self.s.run("display", "-p", "#{pane_id}") == "%1")
-        self.assertIn("Agents", view())
-        self.c.send(b"\x02Q")
-        eventually(lambda: self.s.run("display", "-p", "#{pane_id}") == "%0")
+        for y in (4, 5):
+            self.c.send(f"\x1b[<0;91;{y}M\x1b[<0;91;{y}m".encode())
+            eventually(lambda: self.s.run("display", "-p", "#{pane_id}") == "%1")
+            self.assertIn("Agents", view())
+            self.c.send(b"\x02Q")
+            eventually(lambda: self.s.run("display", "-p", "#{pane_id}") == "%0")
 
     def test_attention_in_both_popups(self) -> None:
         for chord in (b"\x02B", b"\x02G"):
@@ -294,12 +295,13 @@ class PickerTest(TmuxTest):
         self.c.send(b"\x02B")
 
         side = eventually(self.s.panel)
-        rows = self.s.capture_until(side, "a界").splitlines()[1:3]
-        for sid in ("$0", "$1"):
-            self.assertIn(f"{sid}:0.0 a界", "\n".join(rows))
+        rows = self.s.capture_until(side, "a界").splitlines()[1:5]
+        for heading in rows[::2]:
+            self.assertRegex(heading, r"^ WAIT +\d+s codex approval +\$[01]:0\.0$")
+        self.assertNotEqual(rows[0][-6:], rows[2][-6:])
+        for name in rows[1::2]:
+            self.assertRegex(name, r"^   a界.*…$")
         for row in rows:
-            self.assertIn("WAIT", row)
-            self.assertTrue(row.endswith("…"), row)
             self.assertLessEqual(sum(map(labels.cells, row)), 33)
         self.assertRegex(self.s.run("capture-pane", "-ept", side), r"38;5;203")
         self.s.run("select-pane", "-t", side)
@@ -317,6 +319,24 @@ class PickerTest(TmuxTest):
         self.s.capture_until(side, "No matching WAIT or DONE")
         self.c.send(b"a")
         self.s.capture_until(side, "No matching agents")
+
+    def test_agents_take_two_lines_only_when_narrow_and_all_fit(self) -> None:
+        panel = picker.Picker(self.server, clients(self.server)[0], "session")
+        row, = inventory.rows(self.server)
+        rows = [row, replace(row, ref=replace(row.ref, pane="%1", index=1))]
+        with patch.object(inventory, "rows", return_value=rows):
+            panel.refresh()
+        panel.colors = {}
+        win = Mock()
+        for size, lines in (((7, 34), 2), ((6, 34), 1), ((7, 54), 2), ((7, 55), 1)):
+            with self.subTest(size=size):
+                win.getmaxyx.return_value = size
+                panel.draw(win)
+                self.assertEqual(panel.targets, [item for item in panel.items for _ in range(lines)])
+        item = next(item for item in panel.items if item.row == row)
+        for width, heading in ((33, " WAIT  2m codex approval      0.0"), (22, " WAIT  2m codex    0.0"),
+                               (15, " WAIT  2m   0.0"), (12, " WAIT    0.0")):
+            self.assertEqual(item.card(width, row.state.since + 120, False)[0], heading)
 
     def test_reordering_done_and_monochrome_unknown_detail(self) -> None:
         panel = picker.Picker(self.server, clients(self.server)[0], "session")
@@ -338,10 +358,10 @@ class PickerTest(TmuxTest):
         win.getmaxyx.return_value = (15, 34)
         with patch("curses.has_colors", return_value=False), patch("time.time", return_value=3800):
             panel.draw(win)
-            _, _, text, style = win.addstr.call_args_list[1].args
+            text = win.addstr.call_args_list[1].args[2]
             self.assertIn("DONE", text)
             self.assertIn("1h", text)
-            self.assertEqual(style, curses.A_REVERSE)
+            self.assertEqual(win.chgat.call_args_list[0].args[-1], curses.A_REVERSE)
             panel.key("j")
             panel.draw(win)
             self.assertIn("Cannot verify process", win.addstr.call_args_list[-2].args[2])
