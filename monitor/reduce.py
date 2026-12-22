@@ -48,6 +48,7 @@ def step(
         if prior and (prior.fingerprint, prior.kind) == (identity.fingerprint, identity.kind):
             state = prior
         else:
+            prior = None
             state = PaneState(identity.fingerprint, identity.kind, Phase.UNKNOWN, False,
                               wall, "process", "new")
         if identity.stopped:
@@ -84,6 +85,12 @@ def step(
         unread = not seen
         state = replace(state, closed=True)
 
+    since = state.since if phase == state.phase else wall
+    if hint and prior and prior.phase == phase == Phase.WAITING:
+        same_wait = (not hint.opened
+                     and not (prior.session and hint.session and prior.session != hint.session)
+                     and not (prior.turn and hint.turn and prior.turn != hint.turn))
+        since = prior.since if same_wait else wall
     return replace(state, phase=phase, source=evidence.source, rule=evidence.rule,
-                   since=state.since if phase == state.phase else wall, unread=unread,
+                   since=since, unread=unread,
                    ready=None, seen=False, uncertain=None)

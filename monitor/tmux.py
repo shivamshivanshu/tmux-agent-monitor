@@ -26,8 +26,8 @@ def inherited() -> tuple[str, int]:
     return fields[0], int(fields[1])
 
 
-def bounded_read(cmd: list[str], limit: int) -> str:
-    deadline = time.monotonic() + TIMEOUT
+def bounded_read(cmd: list[str], limit: int, *, timeout: float = TIMEOUT) -> str:
+    deadline = time.monotonic() + timeout
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         assert proc.stdout is not None
         try:
@@ -120,6 +120,9 @@ class Server:
     def writer(self, *, inbox: bool = False) -> AbstractContextManager[int]:
         return self._lock("-inbox" if inbox else "")
 
+    def alert_lock(self) -> AbstractContextManager[int]:
+        return self._lock("-alerts")
+
     def save_lock(self) -> AbstractContextManager[int]:
         return self._lock("-save", nonblocking=True)
 
@@ -165,7 +168,7 @@ class Server:
         capture = [*self.cmd, "capture-pane", "-p", "-t", ref.pane]
         if preview:
             capture += ["-S", str(max(0, ref.height - 20))]
-        text = bounded_read(capture, MAX_FRAME)
+        text = bounded_read(capture, MAX_FRAME, timeout=min(TIMEOUT, self.timeout()))
         if preview:
             return Screen("\n".join(text.splitlines()[-20:]))
         lines = text.splitlines()

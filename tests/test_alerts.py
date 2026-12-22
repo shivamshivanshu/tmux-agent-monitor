@@ -2,8 +2,8 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from monitor import alerts, scan, schedule, wezterm
-from monitor.model import Phase, Row
+from monitor import alerts, reduce, report, scan, schedule, wezterm
+from monitor.model import Event, Evidence, Hint, Identity, Phase, Row
 from monitor.notify import ALERT_OWNER
 from monitor.tmux import Server, TmuxError
 from tests.support import WAIT, WORK, TmuxTest
@@ -18,6 +18,34 @@ def prompt(number: int = 1, **changes) -> Row:
 
 
 class PolicyTest(unittest.TestCase):
+    def test_tool_enriches_a_delivered_wait_until_a_new_prompt(self) -> None:
+        ask = prompt(session="")
+        state = ask.state
+        owner = Identity(state.kind, state.fingerprint, 1, 1, "native")
+        wait = Evidence(Phase.WAITING, "question")
+        pending, _ = alerts.advance({}, [ask], SERVER_ID, 1000)
+        sent, due = alerts.advance(pending, [ask], SERVER_ID, 2000)
+        self.assertEqual(due, [ask])
+        notice = wezterm.notice_id(SERVER_ID, ask)
+
+        tool = Hint("epoch", owner.fingerprint, owner.kind, 3_000_000_000, Event.TOOL, "s", "t")
+        enriched = reduce.step(state, owner, wait, 3, False, 103, report.merge(state, None, tool))
+        self.assertEqual((enriched.revision, enriched.session, enriched.turn), (tool.revision, "s", "t"))
+        self.assertEqual(enriched.since, state.since)
+        current = replace(ask, state=enriched)
+        self.assertEqual(wezterm.notice_id(SERVER_ID, current), notice)
+        for now in (3000, 4000):
+            self.assertEqual(alerts.advance(sent, [current], SERVER_ID, now), (sent, []))
+
+        new = replace(tool, revision=4_000_000_000, event=Event.PROMPT, turn="")
+        opened = report.merge(enriched, None, new)
+        merged = report.merge(enriched, opened, replace(tool, revision=5_000_000_000))
+        self.assertTrue(merged.opened)
+        self.assertEqual((merged.session, merged.turn), (enriched.session, enriched.turn))
+        for hint in (merged, replace(merged, opened=False, session="new"), replace(merged, opened=False, turn="new")):
+            fresh = reduce.step(enriched, owner, wait, 5, False, 105, hint)
+            self.assertNotEqual(wezterm.notice_id(SERVER_ID, replace(ask, state=fresh)), notice)
+
     def test_episodes_and_coalescing(self) -> None:
         asks = [prompt(), prompt(2, rule="question")]
         old, due = alerts.advance(None, asks, SERVER_ID, 1000)
@@ -124,6 +152,44 @@ class AlertTest(TmuxTest):
             self.s.run("set", "-s", "@am_scan_clean", "0")
             self.assertEqual(alerts.confirm(self.server, due), [])
 
+    def test_one_failed_final_capture_does_not_consume_other_alerts(self) -> None:
+        self.prepare()
+        self.s.run("new-window", "-d", "sleep 600")
+        self.s.agent("codex", WAIT, "%2")
+        self.assertNotIn(OSC, self.fire(104))
+        observe = scan.observe
+
+        def fail_first(server, ref, owner):
+            if ref.pane == "%1":
+                raise TmuxError("capture unavailable")
+            return observe(server, ref, owner)
+
+        with self.server.writer(), patch("time.time", return_value=105), patch.object(scan, "observe", fail_first):
+            alerts.poll(self.server, full=True)
+        self.assertIn(OSC + b"Codex needs approval\a", self.client.read())
+        self.assertNotIn(OSC, self.fire(106))
+
+    def test_confirmation_stops_at_the_shared_deadline(self) -> None:
+        self.s.run("new-window", "-d", "sleep 600")
+        self.s.agent("codex", WAIT, "%2")
+        self.fire(104)
+        due = wezterm.snapshot(self.server)
+        self.assertEqual(len(due), 2)
+        server = replace(self.server, deadline=wezterm.BUDGET)
+        with patch("monitor.tmux.time") as clock, patch("monitor.tmux.bounded_read") as capture, \
+                patch.object(scan, "observe", wraps=scan.observe) as observe:
+            clock.monotonic.return_value = 0
+
+            def expire(*args, **kwargs):
+                clock.monotonic.return_value = wezterm.BUDGET
+                raise TmuxError("capture timeout")
+
+            capture.side_effect = expire
+            with self.assertRaisesRegex(TmuxError, "report timeout"):
+                alerts.confirm(server, due)
+            observe.assert_called_once()
+            self.assertEqual(capture.call_args.kwargs["timeout"], wezterm.BUDGET)
+
     def test_stale_commit_and_auto_approval(self) -> None:
         self.prepare()
         self.show(WORK)
@@ -179,6 +245,78 @@ class AlertTest(TmuxTest):
         with self.assertRaises(TmuxError):
             alerts.configure(self.server, "invalid", None, False)
         self.assertEqual(options(), before)
+
+    def assert_destination(self, owner: str, selected: bool) -> None:
+        self.assertEqual(self.s.run("show", "-sqv", ALERT_OWNER), owner)
+        entry, = wezterm.load(self.server).clients
+        self.assertEqual(entry.alerts, selected)
+
+    def test_failed_save_after_write(self) -> None:
+        save = wezterm.save
+
+        def fail_after_write(server, feed):
+            save(server, feed)
+            if feed.clients[0].alerts:
+                raise TmuxError("lost save reply")
+
+        with patch.object(wezterm, "save", fail_after_write), self.assertRaises(TmuxError):
+            alerts.configure(self.server, "on", self.client.name, True)
+        self.assert_destination("", False)
+        alerts.configure(self.server, "on", self.client.name, True)
+        self.assert_destination("monitor", True)
+
+    def test_failed_live_verification_after_off(self) -> None:
+        alerts.configure(self.server, "on", self.client.name, True)
+        alerts.configure(self.server, "off", None, False)
+        subscriptions = wezterm.subscriptions
+
+        def missing_destination(server):
+            feed, clients = subscriptions(server)
+            return feed, () if clients[0].alerts else clients
+
+        with patch.object(wezterm, "subscriptions", missing_destination), self.assertRaisesRegex(TmuxError, "destination"):
+            alerts.configure(self.server, "on", self.client.name, True)
+        self.assert_destination("monitor", False)
+        alerts.configure(self.server, "on", self.client.name, True)
+        self.assert_destination("monitor", True)
+
+    def test_rejected_owner_publication(self) -> None:
+        publish = Server.publish
+        call = Server.call
+        reads = 0
+
+        def reject_owner(server, *commands):
+            if not any(ALERT_OWNER in command for command in commands):
+                publish(server, *commands)
+
+        def read_once(server, *args):
+            nonlocal reads
+            if args == ("show", "-sqv", ALERT_OWNER):
+                reads += 1
+                if reads > 1:
+                    raise TmuxError("second read failed")
+            return call(server, *args)
+
+        with patch.object(Server, "publish", reject_owner), patch.object(Server, "call", read_once), \
+                self.assertRaises(TmuxError):
+            alerts.configure(self.server, "on", self.client.name, True)
+        self.assertEqual(reads, 1)
+        self.assert_destination("", False)
+        alerts.configure(self.server, "on", self.client.name, True)
+        self.assert_destination("monitor", True)
+
+    def test_lost_owner_readback_retains_destination(self) -> None:
+        call = Server.call
+
+        def lose_reply(server, *args):
+            result = call(server, *args)
+            if args == ("show", "-sqv", ALERT_OWNER) and result == "monitor":
+                raise TmuxError("lost owner reply")
+            return result
+
+        with patch.object(Server, "call", lose_reply), self.assertRaises(TmuxError):
+            alerts.configure(self.server, "on", self.client.name, True)
+        self.assert_destination("monitor", True)
 
     def test_consent_and_rollback(self) -> None:
         self.s.cli("alerts", "off")

@@ -2,6 +2,7 @@
 
 import re
 import time
+from contextlib import suppress
 from dataclasses import replace
 from typing import NamedTuple
 
@@ -27,6 +28,32 @@ type Watch = dict[str, AlertState]
 BLOCKED = AlertState("-")
 
 
+def handoff(server: Server, feed: wezterm.Feed, target: wezterm.Attachment) -> None:
+    selected = replace(target, alerts=True)
+    staged = replace(feed, clients=tuple(selected if a == target else a for a in feed.clients))
+    owner_uncertain = False
+    try:
+        wezterm.save(server, staged)
+        saved, live = wezterm.subscriptions(server)
+        if saved != staged or selected not in live:
+            raise TmuxError("alert destination change failed")
+        owner_uncertain = True
+        server.publish(f"set -s {WATCH} {BASELINE}", f"set -s {ALERT_OWNER} monitor")
+        owner = server.call("show", "-sqv", ALERT_OWNER)
+        owner_uncertain = False
+        if owner != "monitor":
+            raise TmuxError("hook handoff failed")
+    except (OSError, TmuxError) as error:
+        # A lost publication reply can leave the monitor as the only sender.
+        with suppress(OSError, TmuxError):
+            if not owner_uncertain or server.call("show", "-sqv", ALERT_OWNER) != "monitor":
+                if wezterm.load(server) == staged:
+                    wezterm.save(server, feed)
+        if isinstance(error, TmuxError):
+            raise
+        raise TmuxError("hook handoff failed") from error
+
+
 def configure(server: Server, action: AlertAction, name: str | None, confirmed: bool) -> str:
     if action not in AlertAction:
         raise TmuxError("invalid alert action")
@@ -36,9 +63,8 @@ def configure(server: Server, action: AlertAction, name: str | None, confirmed: 
     if not enable and (name or confirmed):
         raise TmuxError("--client and --confirm-hooks apply only to alerts on")
     client = navigate.resolve(server, name) if enable else None
-    with server.writer():
+    with server.writer(), server.alert_lock():
         feed, clients = wezterm.subscriptions(server)
-        target = None
         if client:
             navigate.verify_client(server, client)
             prefix = wezterm.client_prefix(client)
@@ -47,20 +73,18 @@ def configure(server: Server, action: AlertAction, name: str | None, confirmed: 
                 raise TmuxError("enable wezterm summary or detail on that client first")
             if any(a.alerts for a in clients):
                 raise TmuxError("run alerts off before selecting a destination")
-            server.publish(f"set -s {ALERT_OWNER} monitor", f"set -s {WATCH} {BASELINE}")
-            if server.call("show", "-sqv", ALERT_OWNER) != "monitor":
-                raise TmuxError("hook handoff failed")
-        updated = replace(feed, clients=tuple(replace(a, alerts=a == target) for a in clients))
+            handoff(server, replace(feed, clients=clients), target)
+            return action
+        updated = replace(feed, clients=tuple(replace(a, alerts=False) for a in clients))
         if updated != feed:
             wezterm.save(server, updated)
             if wezterm.load(server) != updated:
                 raise TmuxError("alert destination change failed")
-        if not enable:
-            server.publish(f"set -su {WATCH}")
-            if action == AlertAction.RESTORE_HOOKS:
-                server.publish(f"set -su {ALERT_OWNER}")
-                if server.call("show", "-sqv", ALERT_OWNER):
-                    raise TmuxError("hook restoration failed")
+        server.publish(f"set -su {WATCH}")
+        if action == AlertAction.RESTORE_HOOKS:
+            server.publish(f"set -su {ALERT_OWNER}")
+            if server.call("show", "-sqv", ALERT_OWNER):
+                raise TmuxError("hook restoration failed")
         return action
 
 
@@ -121,12 +145,18 @@ def confirm(server: Server, due: list[Row]) -> list[Row]:
     owners = process.candidates_by_root([r.ref for r in due])
     confirmed = []
     for row in due:
+        server.timeout()
         ref = fresh.get(row.ref.pane)
         if not ref or ref.inbox or ref.record != row.ref.record or ref.root != row.ref.root:
             continue
         owner = process.identify(ref, owners[ref.root])
-        if (isinstance(owner, Identity) and owner.fingerprint == row.state.fingerprint
-                and scan.observe(server, ref, owner) == Evidence(Phase.WAITING, row.state.rule)):
+        if not isinstance(owner, Identity) or owner.fingerprint != row.state.fingerprint:
+            continue
+        try:
+            evidence = scan.observe(server, ref, owner)
+        except TmuxError, OSError:
+            continue
+        if evidence == Evidence(Phase.WAITING, row.state.rule):
             confirmed.append(row)
     return confirmed
 

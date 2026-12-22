@@ -11,7 +11,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from monitor import notify
+from monitor import alerts, notify
+from monitor.model import AlertAction
 from monitor.notify import MAX_INPUT, parse
 from monitor.tmux import Server, TmuxError
 from tests.support import ROOT, Scratch
@@ -145,11 +146,13 @@ def submit(agent, event, session, turn, reason, *, top_level):
         self.assertEqual((result.stdout, result.stderr), (b"", b""))
         self.assertEqual(self.calls.read_text(), "")
 
+    def tmux_env(self, base: dict[str, str]) -> dict[str, str]:
+        return dict(base, TMUX=self.s.run("display", "-p", "#{socket_path},#{pid},0"), TMUX_PANE="%0")
+
     def test_direct_client_tty(self) -> None:
         self.s.start()
         client = self.s.attach()
-        env = dict(self.s.env, TMUX=self.s.run("display", "-p", "#{socket_path},#{pid},0"),
-                   TMUX_PANE="%0")
+        env = self.tmux_env(self.s.env)
         for args, data, expected in (
             ([], dict(ASK, notification_type="elicitation_dialog"), CLAUDE_OSC),
             (["--agent", "codex"], PERMISSION, CODEX_OSC),
@@ -167,25 +170,37 @@ def submit(agent, event, session, turn, reason, *, top_level):
         self.assertEqual(len(self.calls.read_text().splitlines()), 5)
         self.assertEqual(json.loads(self.calls.read_text().splitlines()[0])[-1], "question")
 
+    def test_hook_toast_during_scan(self) -> None:
+        self.s.start()
+        client = self.s.attach()
+        env = self.tmux_env(self.s.env)
+        with Server.connect(self.s.socket).writer():
+            self.invoke([str(self.entry)], ASK, env)
+            self.assertIn(CLAUDE_OSC, client.read())
+
     def test_handoff_waits_for_submission(self) -> None:
         self.s.start()
-        env = dict(self.output, TMUX=self.s.run("display", "-p", "#{socket_path},#{pid},0"), TMUX_PANE="%0")
+        env = self.tmux_env(self.output)
+        self.s.run("set", "-s", notify.ALERT_OWNER, "monitor")
 
         def attempt_handoff(*args, **kwargs) -> None:
-            with self.assertRaises(TmuxError):
-                with Server.connect(deadline=time.monotonic() + 0.1).writer():
-                    self.fail("handoff overtook a hook")
+            server = Server.connect(deadline=time.monotonic() + 0.1)
+            with self.assertRaisesRegex(TmuxError, "report timeout"):
+                alerts.configure(server, AlertAction.RESTORE_HOOKS, None, False)
+            self.assertEqual(self.s.run("show", "-sqv", notify.ALERT_OWNER), "monitor")
 
         with patch.dict(os.environ, env), patch("sys.argv", ["hook"]), patch("sys.stdin") as stdin, \
                 patch.object(notify, "emit") as emit, patch("monitor.report.submit", side_effect=attempt_handoff) as submit:
             stdin.buffer = io.BytesIO(json.dumps(ASK).encode())
             notify.main()
-            emit.assert_called_once()
+            emit.assert_not_called()
             submit.assert_called_once()
+        alerts.configure(Server.connect(self.s.socket), AlertAction.RESTORE_HOOKS, None, False)
+        self.assertFalse(self.s.run("show", "-sqv", notify.ALERT_OWNER))
 
     def test_silent_reporting_after_handoff(self) -> None:
         self.s.start()
-        env = dict(self.output, TMUX=self.s.run("display", "-p", "#{socket_path},#{pid},0"), TMUX_PANE="%0")
+        env = self.tmux_env(self.output)
         self.s.run("set", "-s", "@agent-monitor-alert-owner", "monitor")
         self.assertEqual(self.invoke([str(self.entry)], ASK, env), b"")
         self.assertEqual(json.loads(self.calls.read_text())[-1], "permission")

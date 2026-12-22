@@ -127,7 +127,7 @@ def main() -> None:
             try:
                 if os.environ.get("TMUX"):
                     server = Server.connect(deadline=time.monotonic() + 1)
-                    locks.enter_context(server.writer())
+                    locks.enter_context(server.alert_lock())
                     if not server.call("show", "-sqv", ALERT_OWNER):
                         emit(hook.toast)
                 else:
