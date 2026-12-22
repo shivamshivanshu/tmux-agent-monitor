@@ -168,9 +168,9 @@ class Scratch:
             owner = process.identify(ref, process.snapshot([ref]))
             assert isinstance(owner, Identity), owner
             prior = codec.decode(ref.record)
-            inbox = report.pending(ref.inbox, server.epoch, owner, prior)
+            inbox = report.pending(ref.inbox, owner, prior)
             reason = {Event.REQUEST: WaitReason.APPROVAL, Event.NOTIFY: WaitReason.PERMISSION}.get(event)
-            new = Hint(server.epoch, owner.fingerprint, owner.kind, time.monotonic_ns(), event,
+            new = Hint(owner.fingerprint, owner.kind, time.monotonic_ns(), event,
                        codec.digest_id("session"), codec.digest_id(turn), reason=reason)
             hint = report.merge(prior, inbox, new)
             assert hint, (prior, inbox, new)

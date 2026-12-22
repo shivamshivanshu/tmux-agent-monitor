@@ -18,7 +18,7 @@ from monitor.model import (
 from monitor.reduce import step
 
 OWNER = Identity(Kind.CODEX, "a" * 32, 2, 2, "native")
-PROMPT = Hint("1" * 24, OWNER.fingerprint, OWNER.kind, 1, Event.PROMPT, "b" * 32, "c" * 32)
+PROMPT = Hint(OWNER.fingerprint, OWNER.kind, 1, Event.PROMPT, "b" * 32, "c" * 32)
 WAIT = replace(PROMPT, event=Event.REQUEST, revision=2, reason=WaitReason.APPROVAL)
 STOP = replace(PROMPT, event=Event.STOP, revision=3)
 WORKING = step(None, OWNER, False, 100, PROMPT)

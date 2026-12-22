@@ -212,10 +212,10 @@ def remember(server: Server, ref: PaneRef, owner: Identity, revision: int, previ
         write(file, replace(state, live=dict(list(live.items())[-MAX_LIVE:])))
 
 
-def conflicts(ref: PaneRef, owner: Identity, epoch: str, live: Live) -> bool:
+def conflicts(ref: PaneRef, owner: Identity, live: Live) -> bool:
     hint = codec.decode_hint(ref.inbox)
     state = codec.decode(ref.record)
-    for item in (hint if hint and hint.epoch == epoch else None, state):
+    for item in (hint, state):
         if (item and item.kind == owner.kind and item.fingerprint == owner.fingerprint
                 and item.revision > live.revision
                 and ((item.session and item.session != codec.session_digest(live.uuid))
@@ -280,7 +280,7 @@ def collect(server: Server) -> Capture:
             return
         key = server_prefix + ref.pane + ":" + owner.fingerprint
         entry = live.get(key)
-        if (entry and str(entry.revision) == revision and not conflicts(ref, owner, server.epoch, entry)
+        if (entry and str(entry.revision) == revision and not conflicts(ref, owner, entry)
                 and os.path.isdir(cwd)):
             chats[key] = Chat(owner.kind, entry.uuid, cwd, name, ref.aliases[0].index, ref.index), entry.revision
 

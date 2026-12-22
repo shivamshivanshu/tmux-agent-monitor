@@ -23,25 +23,24 @@ from tests.support import ROOT, TmuxTest, eventually
 
 EPOCH = "1" * 24
 OWNER = Identity(Kind.CODEX, "a" * 32, 2, 2, "native")
-PROMPT = Hint(EPOCH, OWNER.fingerprint, OWNER.kind, 10**9, Event.PROMPT, "b" * 32, "c" * 32)
+PROMPT = Hint(OWNER.fingerprint, OWNER.kind, 10**9, Event.PROMPT, "b" * 32, "c" * 32)
 STOP = replace(PROMPT, event=Event.STOP, revision=2 * 10**9)
 
 
 class Reports(unittest.TestCase):
     def test_hint_codec_and_replay(self) -> None:
         token = codec.encode_hint(PROMPT)
-        self.assertEqual(report.pending(token, EPOCH, OWNER, None), PROMPT)
+        self.assertEqual(report.pending(token, OWNER, None), PROMPT)
         for invalid in ("", token + "=", token[:20], token * 20, "v1_" + token[3:]):
             self.assertIsNone(codec.decode_hint(invalid))
         for owner in (replace(OWNER, fingerprint="e" * 32), replace(OWNER, kind=Kind.CLAUDE)):
-            self.assertIsNone(report.pending(token, EPOCH, owner, None))
-        self.assertIsNone(report.pending(token, "2" * 24, OWNER, None))
+            self.assertIsNone(report.pending(token, owner, None))
         state = reduce.step(None, OWNER, False, 1, PROMPT)
-        self.assertIsNone(report.pending(token, EPOCH, OWNER, state))
+        self.assertIsNone(report.pending(token, OWNER, state))
         with patch.object(time, "monotonic_ns", return_value=100 * 10**9):
-            self.assertEqual(report.pending(token, EPOCH, OWNER, None), PROMPT)
+            self.assertEqual(report.pending(token, OWNER, None), PROMPT)
         with patch.object(time, "monotonic_ns", return_value=1):
-            self.assertIsNone(report.pending(token, EPOCH, OWNER, None))
+            self.assertIsNone(report.pending(token, OWNER, None))
         for bad in (replace(PROMPT, reason=WaitReason.PERMISSION), replace(PROMPT, event=Event.NOTIFY),
                     replace(PROMPT, acknowledged=True), replace(STOP, previous_turn="bad"),
                     replace(PROMPT, event=Event.REQUEST), replace(PROMPT, kind=Kind.CLAUDE, event=Event.NOTIFY),
@@ -421,7 +420,7 @@ class Delivery(TmuxTest):
         self.assertEqual(self.get("mark"), "D")
         self.assertFalse(self.get("cursor"))
 
-    def test_old_inbox_cannot_follow_owner_or_epoch(self) -> None:
+    def test_old_inbox_cannot_follow_owner(self) -> None:
         self.agent()
         self.s.run("set", "-s", "@am_epoch", EPOCH, ";", "set", "-s", "@am_queued", "1")
         server = Server.connect(self.s.socket)
@@ -435,10 +434,30 @@ class Delivery(TmuxTest):
             self.send("UserPromptSubmit")
             scan.reconcile(server, "event")
             self.assertTrue(codec.decode(self.get("record")).revision)
-            self.send("Stop")
-            self.assertTrue(self.get("inbox"))
-        self.s.cli("install")
+
+    def test_reports_during_a_reload_arrive_under_the_new_epoch(self) -> None:
+        self.agent()
+        self.s.run("set", "-s", "@am_epoch", EPOCH, ";", "set", "-s", "@am_queued", "1")
+        current = Server.connect(self.s.socket)
+        reloading = replace(current, epoch="")
+        for event, held in (("UserPromptSubmit", current), ("Stop", reloading)):
+            with self.subTest(event=event):
+                marker = self.s.home / f"waiting-{event}"
+                if held is reloading:
+                    self.s.run("set", "-su", "@am_epoch")
+                with held.writer(inbox=held is current):
+                    done = self.launch(event, prefix=(
+                        "import fcntl,pathlib; lock=fcntl.flock; "
+                        f"fcntl.flock=lambda *args: (pathlib.Path({str(marker)!r}).touch(), lock(*args)); "))
+                    eventually(marker.exists)
+                    self.assertFalse(done.exists())
+                    self.s.run("set", "-s", "@am_epoch", "2" * 24)
+                eventually(done.exists)
+                self.assertEqual(codec.decode_hint(self.get("inbox")).event, event)
+
+    def test_report_with_the_monitor_off_writes_nothing(self) -> None:
+        self.agent()
+        start = time.monotonic()
+        self.send("UserPromptSubmit")
+        self.assertLess(time.monotonic() - start, 1.5)
         self.assertFalse(self.get("inbox"))
-        self.assertFalse(self.get("mark"))
-        self.s.cli("scan")
-        self.assertFalse(codec.decode(self.get("record")).revision)

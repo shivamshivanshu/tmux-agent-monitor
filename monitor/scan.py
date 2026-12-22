@@ -94,7 +94,7 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
         if isinstance(owner, Identity) and not owner.stopped:
             stats.candidates += 1
         previous = prior[ref.pane]
-        hint = (report.pending(ref.inbox, server.epoch, owner, previous)
+        hint = (report.pending(ref.inbox, owner, previous)
                 if ref.inbox and not isinstance(owner, Absent) else None)
         new_stop = hint and hint.event == Event.STOP and not hint.acknowledged
         if viewed is None and ((previous and previous.unread) or new_stop):

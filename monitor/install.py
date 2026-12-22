@@ -136,7 +136,9 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
     commands = ["set -su @am_epoch"]
     if re.fullmatch("[a-f0-9]{24}", epoch):
         commands.append(schedule.signal(epoch))
-    server.publish(*commands)
+    # A report that already holds the inbox lock finishes under the old epoch. Later ones wait for the new one.
+    with server.writer(inbox=True):
+        server.publish(*commands)
     server = replace(server, epoch="")
     if not server.current():
         raise TmuxError("server changed during cleanup")
@@ -152,9 +154,10 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
             restore_format(server, name, before, after)
     # TPM can load before the first pane, and persistent servers can lose the last one.
     for ref in inventory.read(server) if sessions and (had_epoch or not reload) else ():
-        keys: tuple[str, ...] = ("record", "mark", "ignore", "inbox")
+        # The first scan after a reload verifies each record and pending event, then restores the mark.
+        keys: tuple[str, ...] = ("mark", "ignore")
         if not reload:
-            keys += ("label", "chat_revision", "launch")
+            keys += ("record", "inbox", "label", "chat_revision", "launch")
         server.publish(*(f"set -pu -t {ref.pane} @am_{key}" for key in keys))
     owned = {"@am_" + k for k in [*COUNTERS, "captures", "failures", "backend", "follow", "periodic", "queued", "rescue", "worker",
                                    "restoring", "session_side", "side_config", "cursor", "clock", "due", "last_scan", "W", "D", "R"]}

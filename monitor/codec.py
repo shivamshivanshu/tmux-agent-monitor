@@ -90,7 +90,6 @@ def decode(token: str) -> PaneState | None:
 
 def encode_hint(hint: Hint) -> str:
     if not (_metadata(hint) and hint.revision and type(hint.opened) is bool
-            and isinstance(hint.epoch, str) and re.fullmatch("[a-f0-9]{24}", hint.epoch)
             and isinstance(hint.event, Event)
             and type(hint.acknowledged) is bool
             and (not hint.acknowledged or hint.event == Event.STOP or hint.event.requests_attention)

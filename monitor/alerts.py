@@ -149,12 +149,12 @@ def advance(prior: Watch | None, rows: list[Row], server_id: str, now: int) -> t
     return watch, due
 
 
-def pending_baseline(prior: Watch | None, refs: list[PaneRef], epoch: str) -> Watch:
+def pending_baseline(prior: Watch | None, refs: list[PaneRef]) -> Watch:
     blocked: Watch = {}
     for ref in refs:
         if not ref.inbox or ref.dead:
             continue
-        hint = report.pending(ref.inbox, epoch, Unknown("unverified"), codec.decode(ref.record))
+        hint = report.pending(ref.inbox, Unknown("unverified"), codec.decode(ref.record))
         if hint and hint.event.requests_attention:
             key = wezterm.digest((ref.pane, hint.fingerprint))
             if prior is None or hint.acknowledged or prior.get(key) == BLOCKED:
@@ -214,14 +214,14 @@ def poll(server: Server, *, full: bool) -> bool:
             rows = wezterm.committed_rows(refs)
             if settled and rows is not None:
                 watch, due = advance(prior, rows, feed.server_id, now)
-                watch.update(pending_baseline(prior, refs, server.epoch))
+                watch.update(pending_baseline(prior, refs))
             elif prior is None:
                 if full:
                     server.publish(f"set -s {WATCH} continuing")
                 return False
             else:
                 # A follow-up can consume the blocked inbox before the next settled scan.
-                watch = prior | pending_baseline(prior, refs, server.epoch)
+                watch = prior | pending_baseline(prior, refs)
                 for row in rows or ():
                     if row.state.phase in (Phase.UNKNOWN, Phase.SUSPENDED):
                         watch[wezterm.digest(row.key)] = BLOCKED

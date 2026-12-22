@@ -2,20 +2,21 @@ import os
 import re
 import subprocess
 import time
-from dataclasses import replace
+from contextlib import suppress
+from dataclasses import dataclass, replace
 
 from . import codec, inventory, process, schedule
 from .agents import AGENTS
 from .model import Event, Hint, Identity, Kind, PaneState, Phase, Unknown, WaitReason
-from .tmux import Server, TmuxError
+from .tmux import Server, StaleServer, TmuxError
 
 CONNECT_BUDGET = 0.2
 REPORT_BUDGET = 3.0
 
 
-def pending(token: str, epoch: str, owner: Identity | Unknown, prior: PaneState | None) -> Hint | None:
+def pending(token: str, owner: Identity | Unknown, prior: PaneState | None) -> Hint | None:
     hint = codec.decode_hint(token)
-    if not hint or hint.epoch != epoch or hint.revision > time.monotonic_ns():
+    if not hint or hint.revision > time.monotonic_ns():
         return None
     if isinstance(owner, Identity) and (hint.kind, hint.fingerprint) != (owner.kind, owner.fingerprint):
         return None
@@ -71,6 +72,77 @@ def merge(prior: PaneState | None, inbox: Hint | None, new: Hint) -> Hint | None
                    previous_turn=previous_turn, opened=opened, acknowledged=acknowledged)
 
 
+@dataclass(frozen=True)
+class Report:
+    pane: str
+    kind: Kind
+    event: str
+    session: str | None
+    turn: str
+    reason: WaitReason | None
+    revision: int
+    received: int
+
+
+def connect(deadline: float) -> Server | None:
+    """Return None when the monitor is off. A reload has no epoch until just before it releases the writer lock."""
+    for _ in range(2):
+        server = Server.connect(deadline=min(deadline, time.monotonic() + CONNECT_BUDGET))
+        server = replace(server, deadline=deadline)
+        if server.epoch:
+            return server
+        with suppress(StaleServer), server.writer():
+            return None
+    return None
+
+
+def deliver(server: Server, report: Report) -> None:
+    pane = report.pane
+    capture_only = report.event == "SessionStart"
+    action = Event.PROMPT if capture_only else Event(report.event)
+    initial = inventory.read_pane(server, pane)
+    if not initial:
+        return
+    owner = process.reporter(initial, report.kind)
+    if not owner:
+        return
+    with server.writer(inbox=True):
+        ref = inventory.read_pane(server, pane)
+        if not ref or ref.root != initial.root:
+            return
+        commands = []
+        rejected = False
+        if not capture_only and report.session is not None:
+            prior = codec.decode(ref.record)
+            inbox = pending(ref.inbox, owner, prior)
+            new = Hint(owner.fingerprint, report.kind, report.revision, action,
+                       codec.session_digest(report.session), codec.digest_id(report.turn), reason=report.reason)
+            hint = merge(prior, inbox, new)
+            if hint:
+                commands.append(f"set -p -t {pane} @am_inbox {codec.encode_hint(hint)}")
+                commands.append(schedule.dispatch(server))
+            elif action == Event.PROMPT:
+                rejected = True
+            elif action == Event.END:
+                active = inbox or prior
+                rejected = (active is not None and active.fingerprint == new.fingerprint
+                            and active.session == new.session)
+        previous = None
+        if action in (Event.PROMPT, Event.END):
+            from . import resume
+            if rejected and codec.UUID.fullmatch(report.session or ""):
+                return
+            previous = resume.previous_revision(server, pane, report.revision)
+            if previous is not None:
+                # Fence a failed private write before publishing the status hint.
+                commands.insert(0, f"set -pt {pane} @am_chat_revision {report.revision}")
+        if commands and owner == process.reporter(ref, report.kind):
+            server.call(*server.pane_write(ref, commands))
+            if previous is not None:
+                resume.remember(server, ref, owner, report.revision, previous, report.received, report.event,
+                                report.session or "")
+
+
 def submit(agent: str, event: str, session_id: str | None, turn_id: str,
            reason: WaitReason | None = None, *, top_level: bool = True, revision: int | None = None) -> None:
     if revision is None:
@@ -80,53 +152,13 @@ def submit(agent: str, event: str, session_id: str | None, turn_id: str,
     if not top_level or not re.fullmatch(r"%[0-9]+", pane) or not os.getenv("TMUX"):
         return
     try:
-        kind = Kind(agent)
-        capture_only = event == "SessionStart"
-        action = Event.PROMPT if capture_only else Event(event)
+        report = Report(pane, Kind(agent), event, session_id, turn_id, reason, revision, received)
         deadline = revision / 1_000_000_000 + REPORT_BUDGET
-        server = Server.connect(deadline=min(deadline, time.monotonic() + CONNECT_BUDGET))
-        if not server.epoch:
-            return
-        server = replace(server, deadline=deadline)
-        initial = inventory.read_pane(server, pane)
-        if not initial:
-            return
-        owner = process.reporter(initial, kind)
-        if not owner:
-            return
-        with server.writer(inbox=True):
-            ref = inventory.read_pane(server, pane)
-            if not ref or ref.root != initial.root:
+        for _ in range(2):
+            server = connect(deadline)
+            if not server:
                 return
-            commands = []
-            rejected = False
-            if not capture_only and session_id is not None:
-                prior = codec.decode(ref.record)
-                inbox = pending(ref.inbox, server.epoch, owner, prior)
-                new = Hint(server.epoch, owner.fingerprint, kind, revision, action,
-                           codec.session_digest(session_id), codec.digest_id(turn_id), reason=reason)
-                hint = merge(prior, inbox, new)
-                if hint:
-                    commands.append(f"set -p -t {pane} @am_inbox {codec.encode_hint(hint)}")
-                    commands.append(schedule.dispatch(server))
-                elif action == Event.PROMPT:
-                    rejected = True
-                elif action == Event.END:
-                    active = inbox or prior
-                    rejected = (active is not None and active.fingerprint == new.fingerprint
-                                and active.session == new.session)
-            previous = None
-            if action in (Event.PROMPT, Event.END):
-                from . import resume
-                if rejected and codec.UUID.fullmatch(session_id or ""):
-                    return
-                previous = resume.previous_revision(server, pane, revision)
-                if previous is not None:
-                    # Fence a failed private write before publishing the status hint.
-                    commands.insert(0, f"set -pt {pane} @am_chat_revision {revision}")
-            if commands and owner == process.reporter(ref, kind):
-                server.call(*server.pane_write(ref, commands))
-                if previous is not None:
-                    resume.remember(server, ref, owner, revision, previous, received, event, session_id or "")
+            with suppress(StaleServer):
+                return deliver(server, report)
     except OSError, ValueError, IndexError, subprocess.SubprocessError, TmuxError:
         return

@@ -170,7 +170,31 @@ class ScanTest(TmuxTest):
             reconcile(server, "follow")
             self.assertEqual(inventory.read_pane(server, "%0").mark, "W")
 
-    def test_reload_clears_records_and_hints_preserving_matching_labels(self) -> None:
+    def test_reload_keeps_verified_state_and_pending_events_until_disable(self) -> None:
+        self.s.run("split-window", "-d", "sleep 600", ";", "split-window", "-d", "sleep 600")
+        for pane in ("%0", "%1", "%2"):
+            self.s.agent("codex", "agent", pane)
+        self.s.run("set", "-g", "@agent-monitor-side-start", "off", ";", "set", "-s", "@am_epoch", "a" * 24)
+        server = Server.connect(self.s.socket)
+        for pane, event in (("%0", Event.REQUEST), ("%1", Event.STOP), ("%2", Event.REQUEST)):
+            self.s.enqueue(Event.PROMPT, pane)
+            self.s.enqueue(event, pane)
+        with server.writer():
+            reconcile(server, "manual")
+        before = {row.ref.pane: row.state for row in inventory.rows(server)}
+        self.assertEqual({pane: state.mark for pane, state in before.items()}, {"%0": "W", "%1": "D", "%2": "W"})
+        self.s.enqueue(Event.STOP, "%0")
+        self.s.agent("codex", "replacement", "%2")
+        self.s.cli("install")
+        self.s.cli("scan")
+        rows = {row.ref.pane: row for row in inventory.rows(server)}
+        self.assertEqual({pane: row.ref.mark for pane, row in rows.items()}, {"%0": "D", "%1": "D", "%2": ""})
+        self.assertEqual(rows["%1"].state, before["%1"])
+        self.assertEqual(rows["%2"].state.rule, "no-hook")
+        self.s.cli("disable")
+        self.assertEqual([(ref.record, ref.mark, ref.inbox) for ref in inventory.read(server)], [("", "", "")] * 3)
+
+    def test_reload_discards_old_records_preserving_matching_labels(self) -> None:
         self.s.agent("codex", "agent")
         self.s.run("set", "-s", "@am_epoch", "a" * 24)
         server = Server.connect(self.s.socket)
@@ -181,7 +205,6 @@ class ScanTest(TmuxTest):
             self.assertEqual(state.mark, "W")
             label = state.label_prefix + "label"
             self.s.run("set", "-p", "@am_label", label, ";", "set", "-p", "@am_record", "v1_legacy")
-            self.s.enqueue(Event.STOP)
         self.s.cli("install")
         self.s.cli("scan")
         row, = inventory.rows(Server.connect(self.s.socket))

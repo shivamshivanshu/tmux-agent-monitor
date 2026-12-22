@@ -19,6 +19,10 @@ class TmuxError(RuntimeError):
     pass
 
 
+class StaleServer(TmuxError):
+    pass
+
+
 def inherited() -> tuple[str, int]:
     fields = os.environ.get("TMUX", "").rsplit(",", 2)
     if len(fields) != 3 or not fields[1].isdigit() or (fields[2] != "-1" and not fields[2].isdigit()):
@@ -159,7 +163,7 @@ class Server:
                     except BlockingIOError:
                         time.sleep(0.002)
             if not self.current():
-                raise TmuxError("server or installation changed")
+                raise StaleServer("server or installation changed")
             yield fd
         finally:
             os.close(fd)

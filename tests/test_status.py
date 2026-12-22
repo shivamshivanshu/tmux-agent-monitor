@@ -26,10 +26,11 @@ class StatusTest(TmuxTest):
                    ";", "set", "-g", "@agent-monitor-summary", "on")
         original = self.theme()
         self.s.attach()
-        for _ in range(2):
+        for reload in (False, True):
             self.s.cli("install")
-            self.s.enqueue(Event.NOTIFY, "%1")
-            self.s.enqueue(Event.PROMPT, wake=True)
+            if not reload:
+                self.s.enqueue(Event.NOTIFY, "%1")
+                self.s.enqueue(Event.PROMPT, wake=True)
             side = eventually(self.s.panel)
             rows = self.s.capture_until(side, "WAIT", "RUN").splitlines()
             self.assertEqual(len([row for row in rows if "WAIT" in row or "RUN" in row]), 2)

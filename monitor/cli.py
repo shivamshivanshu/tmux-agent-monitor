@@ -61,7 +61,7 @@ def report(server: Server, args: argparse.Namespace) -> None:
             raise TmuxError("pane missing")
         owner = process.identify(ref, process.snapshot([ref]))
         prior = codec.decode(ref.record)
-        hint = pending(ref.inbox, server.epoch, owner, prior) if not isinstance(owner, Absent) else None
+        hint = pending(ref.inbox, owner, prior) if not isinstance(owner, Absent) else None
         state = reduce.step(prior, owner, False, time.time(), hint)
         fresh = (Evidence(state.phase, state.rule, state.source) if state
                  else Evidence(Phase.UNKNOWN, "unavailable", "process"))

@@ -154,7 +154,6 @@ class Event(StrEnum):
 
 @dataclass(frozen=True)
 class Hint:
-    epoch: str
     fingerprint: str
     kind: Kind
     revision: int
