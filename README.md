@@ -423,3 +423,7 @@ python3 -m venv .venv
 .venv/bin/ruff check .
 .venv/bin/mypy
 ```
+
+## License
+
+[MIT](LICENSE)
