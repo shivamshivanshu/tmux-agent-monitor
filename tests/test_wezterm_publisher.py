@@ -18,7 +18,7 @@ from unittest.mock import DEFAULT, patch
 
 from monitor import codec, inventory, scan, schedule, wezterm
 from monitor.model import Event, Kind, PaneRef, PaneState, Phase, Row
-from monitor.tmux import Server, TmuxError
+from monitor.tmux import Server, TmuxError, TmuxTimeout
 from tests.support import Terminal, TmuxTest, eventually
 
 SERVER_ID = "0123456789abcdef01234567"
@@ -340,6 +340,43 @@ class PublisherTest(TmuxTest):
             self.assertEqual(len(read(self.client)), 1)
             self.opt("off")
             self.assertEqual(read(self.client), [None])
+
+    def test_timeout_around_a_write_keeps_the_client(self) -> None:
+        self.scan()
+        self.opt("summary")
+        self.client.read()
+        write_frame = wezterm.write_frame
+        for wrote in (True, False):
+            def expire(server: Server, reserved: wezterm.Feed, entry: wezterm.Attachment, frame: bytes) -> int:
+                written = write_frame(server, reserved, entry, frame) if wrote else 0
+                time.sleep(max(0, server.timeout()))
+                if not wrote:
+                    raise TmuxTimeout("report timeout")
+                return written
+
+            with self.subTest(wrote=wrote):
+                self.s.run("set", "-s", "@am_wezterm", replace(wezterm.load(self.server), signature="-").token("a" * 24))
+                with self.server.writer(), patch.object(wezterm, "write_frame", expire):
+                    wezterm.publish(self.server, 0)
+                self.assertEqual([a.mode for a in wezterm.load(self.server).clients], ["summary"])
+                self.assertEqual(len(read(self.client)), int(wrote))
+                self.fire()
+                self.assertEqual(len(read(self.client)), 1)
+
+    def test_timeout_does_not_restore_revoked_consent(self) -> None:
+        for change in (("set", "-s", "@am_wezterm_enabled", "0"), ("set", "-su", "@am_wezterm")):
+            self.opt("summary")
+            feed = wezterm.load(self.server)
+
+            def revoke(*_: object) -> int:
+                self.s.run(*change)
+                raise TmuxTimeout("report timeout")
+
+            with (self.subTest(change=change), self.server.writer(), patch.object(wezterm, "write_frame", revoke),
+                  self.assertRaises(TmuxTimeout)):
+                wezterm.deliver(self.server, feed, feed.clients[0], b"frame")
+            self.assertEqual(wezterm.load(self.server).clients, ())
+            self.s.run("set", "-su", "@am_wezterm")
 
     def test_configure_clear_retries_would_block(self) -> None:
         self.opt("detail")

@@ -8,7 +8,7 @@ import subprocess
 import time
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .model import MAX_FRAME, PaneRef
 
@@ -20,6 +20,10 @@ class TmuxError(RuntimeError):
 
 
 class StaleServer(TmuxError):
+    pass
+
+
+class TmuxTimeout(TmuxError):
     pass
 
 
@@ -87,12 +91,15 @@ class Server:
     def cmd(self) -> list[str]:
         return ["tmux", "-N", "-S", self.socket]
 
+    def within(self, seconds: float) -> Server:
+        return replace(self, deadline=time.monotonic() + seconds)
+
     def timeout(self) -> float:
         if self.deadline is None:
             return TIMEOUT
         remaining = self.deadline - time.monotonic()
         if remaining <= 0:
-            raise TmuxError("report timeout")
+            raise TmuxTimeout("report timeout")
         return remaining
 
     def call(self, *args: str) -> str:
@@ -101,7 +108,7 @@ class Server:
                                   stderr=subprocess.DEVNULL, timeout=self.timeout()).stdout.decode(
                                       "utf-8", "replace").removesuffix("\n")
         except subprocess.TimeoutExpired:
-            raise TmuxError("tmux timeout") from None
+            raise TmuxTimeout("tmux timeout") from None
         except subprocess.CalledProcessError as error:
             raise TmuxError(f"tmux {args[0]} failed ({error.returncode})") from None
 

@@ -19,7 +19,7 @@ from typing import Literal, NotRequired, TypedDict
 
 from . import codec, inventory, navigate
 from .model import FeedMode, PaneRef, Phase, Row, WaitReason
-from .tmux import Server, TmuxError
+from .tmux import Server, TmuxError, TmuxTimeout
 
 PREFIX = b"\033]1337;SetUserVar=TMUX_AGENT_DESK_V1="
 CLEAR = PREFIX + b"\a"
@@ -220,10 +220,23 @@ def subscriptions(server: Server) -> tuple[Feed, tuple[Attachment, ...]]:
 def deliver(server: Server, feed: Feed, entry: Attachment, frame: bytes) -> int:
     reserved = replace(feed, clients=tuple(replace(a, mode="writing") if a == entry else a
                                            for a in feed.clients))
-    save(server, reserved)
-    written = write_frame(server, reserved, entry, frame)
+
+    def release() -> None:
+        # A reservation left behind revokes the client, so clear it even when the shared deadline has passed.
+        fresh = server.within(BUDGET)
+        if fresh.call("display", "-p", ENABLED, ";", "show", "-sqv", OPTION) == "1\n" + reserved.token(server.epoch):
+            save(fresh, feed)
+
+    try:
+        save(server, reserved)
+        written = write_frame(server, reserved, entry, frame)
+    except TmuxTimeout:
+        # Every timed check comes before the write. A clear stays reserved because its client is opting out.
+        if frame != CLEAR:
+            release()
+        raise
     if written in (0, len(frame)):
-        save(server, feed)
+        release()
     return written
 
 

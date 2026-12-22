@@ -193,7 +193,8 @@ def toast(rows: list[Row]) -> bytes:
 
 def poll(server: Server, *, full: bool) -> bool:
     """Run after publication under the writer. Return whether to schedule a follow-up."""
-    server = replace(server, deadline=time.monotonic() + wezterm.BUDGET)
+    server = server.within(wezterm.BUDGET)
+    can_send = False
     try:
         feed = wezterm.load(server)
         target = next((a for a in feed.clients if a.alerts), None)
@@ -233,11 +234,14 @@ def poll(server: Server, *, full: bool) -> bool:
             if len(token) > MAX_BYTES:
                 server.publish(f"set -s {WATCH} {BASELINE}")
                 return False
+            # Running out of time before the alert is recorded as sent leaves it due for the next poll.
+            confirmed = confirm(server, due) if due else []
             server.publish(f"set -s {WATCH} '{token}'")
-            if due and server.call("show", "-sqv", WATCH) == token:
-                confirmed = confirm(server, due)
-                if confirmed and server.call("show", "-sqv", ALERT_OWNER) == "monitor":
-                    wezterm.deliver(server, feed, target, toast(confirmed))
+            # A recorded alert is never retried, so slow checks must not use up its delivery time.
+            server = server.within(wezterm.BUDGET)
+            if (confirmed and server.call("show", "-sqv", WATCH) == token
+                    and server.call("show", "-sqv", ALERT_OWNER) == "monitor"):
+                wezterm.deliver(server, feed, target, toast(confirmed))
         return any(item.started_ms for item in watch.values())
     except OSError, TmuxError, ValueError:
-        return False
+        return can_send

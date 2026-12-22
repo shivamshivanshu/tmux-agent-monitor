@@ -1,3 +1,4 @@
+import time
 import unittest
 from dataclasses import replace
 from unittest.mock import patch
@@ -85,6 +86,8 @@ class PolicyTest(unittest.TestCase):
 class AlertTest(TmuxTest):
     def setUp(self) -> None:
         super().setUp()
+        # These tests check decisions. A loaded machine must not turn them into deadline tests.
+        self.enterContext(patch.object(wezterm, "BUDGET", 2))
         self.s.run("set", "-s", "@am_epoch", "a" * 24, ";", "set", "-s", "@am_backend", "poll")
         self.server = Server.connect(self.s.socket)
         self.client = self.s.attach()
@@ -93,7 +96,7 @@ class AlertTest(TmuxTest):
         self.s.enqueue(Event.REQUEST, "%1")
         with self.server.writer():
             scan.reconcile(self.server, "manual")
-        self.s.cli("wezterm", "summary", "--client", self.client.name)
+        wezterm.configure(self.server, "summary", self.client.name)
         self.client.read_until(wezterm.PREFIX)
 
     def fire(self, now: int) -> bytes:
@@ -147,6 +150,34 @@ class AlertTest(TmuxTest):
             alerts.poll(self.server, full=True)
         self.assertIn(OSC + b"Codex needs approval\a", self.client.read())
         self.assertNotIn(OSC, self.fire(106))
+
+    def test_timeout_before_an_alert_is_recorded_retries_it_once(self) -> None:
+        self.prepare()
+        with (self.server.writer(), patch("time.time", return_value=105),
+              patch.object(alerts, "confirm", side_effect=TmuxError("report timeout"))):
+            self.assertTrue(alerts.poll(self.server, full=True))
+        self.assertNotIn(OSC, self.client.read())
+        self.assertEqual(self.fire(106).count(OSC), 1)
+        self.assertNotIn(OSC, self.fire(107))
+
+    def test_slow_checks_leave_the_full_delivery_budget(self) -> None:
+        self.prepare()
+        confirm = alerts.confirm
+        remaining = []
+
+        def slow_confirm(server: Server, due: list[Row]) -> list[Row]:
+            confirmed = confirm(server, due)
+            time.sleep(wezterm.BUDGET * 0.3)
+            return confirmed
+
+        def deliver(server: Server, *args) -> int:
+            remaining.append(server.deadline - time.monotonic())
+            return 0
+
+        with (self.server.writer(), patch("time.time", return_value=105), patch.object(alerts, "confirm", slow_confirm),
+              patch.object(wezterm, "deliver", deliver)):
+            alerts.poll(self.server, full=True)
+        self.assertGreater(remaining[0], wezterm.BUDGET * 0.6)
 
     def test_confirmation_stops_at_the_shared_deadline(self) -> None:
         self.s.run("new-window", "-d", "sleep 600")
