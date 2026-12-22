@@ -187,7 +187,7 @@ def clear() -> None:
 
 
 def prefix(server: Server) -> str:
-    return codec.digest_id(server.socket) + ":" + codec.digest_id(f"{server.pid}:{server.epoch}") + ":"
+    return codec.digest_id(server.socket) + ":" + codec.digest_id(str(server.pid)) + ":"
 
 
 def previous_revision(server: Server, pane: str, revision: int) -> int | None:

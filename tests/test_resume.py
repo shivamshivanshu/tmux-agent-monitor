@@ -182,6 +182,10 @@ class Capture(Fixture):
         self.assertFalse(self.latest().chats)
         self.assertEqual(self.saved(), [A])
         self.install()
+        self.assertEqual(self.saved(), [A])
+        self.s.cli("disable")
+        self.install()
+        self.s.wait_for_bootstrap()
         self.assertFalse(self.saved())
         self.assertFalse(resume.read(resume.path()).live)
         for command in (("show", "-p"), ("show", "-s"), ("display", "-p", "#{pane_start_command}")):

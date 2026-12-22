@@ -157,8 +157,9 @@ manual-only until the next protected save. Invalid modes act like `off`.
 The monitor accepts standard UUIDs from top-level `SessionStart` and
 `UserPromptSubmit` events after verifying the foreground agent. A matching
 `SessionEnd` or missing or malformed ID clears the association. An event
-missed entirely can leave the last ID stale. After changing chats or
-reloading the monitor, submit a prompt in each wanted chat before saving.
+missed entirely can leave the last ID stale. A reload keeps known chats.
+After enabling resume or reopening a Codex chat, submit a prompt in it before
+saving.
 Suspended, linked and unverified panes are skipped.
 
 **Privacy.** Enabling resume stores raw UUIDs, working directories, agent
