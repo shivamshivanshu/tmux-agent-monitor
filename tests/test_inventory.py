@@ -4,7 +4,7 @@ import sys
 from monitor.inventory import clients, read, rows, scan_inputs
 from monitor.schedule import cleanup_clients
 from monitor.tmux import Server, TmuxError, bounded_read
-from tests.support import IDLE, TmuxTest
+from tests.support import TmuxTest
 
 
 class InventoryTest(TmuxTest):
@@ -24,7 +24,7 @@ class InventoryTest(TmuxTest):
     def test_linked_and_hostile_title(self) -> None:
         self.s.run("new-session", "-ds", "other", "sleep 600")
         self.s.run("link-window", "-s", "@0", "-t", "other:8")
-        self.s.agent("codex", IDLE)
+        self.s.agent("codex", "fixture")
         self.s.cli("install")
         self.s.run("select-pane", "-t", "%0", "-T", "##(literal) esc to interrupt " + "x" * 4500)
         server = Server.connect(self.s.socket)

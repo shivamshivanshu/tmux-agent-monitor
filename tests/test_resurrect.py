@@ -6,8 +6,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from monitor import inventory, resurrect, sidebar
+from monitor.model import Event
 from monitor.tmux import Server, TmuxError
-from tests.support import IDLE, WORK, Scratch, Terminal, eventually
+from tests.support import Scratch, Terminal, eventually
 
 PLUGIN = os.environ.get("AM_RESURRECT_PLUGIN")
 CONTINUUM = os.environ.get("AM_CONTINUUM_PLUGIN")
@@ -188,15 +189,16 @@ class SaveTest(unittest.TestCase):
 
     def save_with_unread_work(self) -> tuple[Scratch, str, subprocess.Popen]:
         s, _ = self.fake('while [ ! -f "$HOME/release" ]; do sleep 0.05; done')
-        frame = s.agent("codex", WORK)
+        s.agent("codex", "fixture")
         _, panel = self.open(s)
+        s.enqueue(Event.PROMPT, wake=True)
         s.run("select-pane", "-t", panel)
 
         def mark() -> str:
             return s.run("display", "-pt", "%0", "#{@am_mark}")
 
         eventually(lambda: mark() == "R")
-        frame.write_text(IDLE)
+        s.enqueue(Event.STOP, wake=True)
         eventually(lambda: mark() == "D", 5)
         return s, panel, self.start_save(s)
 

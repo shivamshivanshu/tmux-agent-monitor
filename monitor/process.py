@@ -2,6 +2,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -222,8 +223,12 @@ def identify(ref: PaneRef, processes: dict[int, Process]) -> Identity | Absent |
 
 
 def reporter(ref: PaneRef, kind: Kind, timeout: float) -> Identity | None:
+    deadline = time.monotonic() + timeout
     processes = bsd_snapshot(timeout, tty=ref.tty) if sys.platform == "darwin" else {}
     pid = os.getppid()
+    if sys.platform == "darwin" and pid not in processes:
+        # A hook launched in its own session has no controlling terminal.
+        processes = bsd_snapshot(deadline - time.monotonic())
     chain = {}
     for _ in range(32):
         if pid <= 1 or pid in chain:
@@ -245,6 +250,6 @@ def reporter(ref: PaneRef, kind: Kind, timeout: float) -> Identity | None:
     for proc in chain.values():
         if proc.pid == owner.pid:
             return owner
-        if proc.kind or proc.tty != root.tty:
+        if proc.kind or proc.tty not in (root.tty, "??", "0"):
             return None
     return None

@@ -4,8 +4,9 @@ from unittest.mock import patch
 
 from monitor import inventory, navigate
 from monitor.inventory import clients
+from monitor.model import Event
 from monitor.tmux import Server
-from tests.support import CLAUDE, CLI, WAIT, WORK, Scratch, TmuxTest, eventually
+from tests.support import CLI, Scratch, TmuxTest, eventually
 
 
 class NavigationTest(TmuxTest):
@@ -13,9 +14,11 @@ class NavigationTest(TmuxTest):
         super().setUp()
         self.s.run("new", "-ds", "two", "sleep 600")
         self.s.run("new", "-ds", "three", "sleep 600")
-        self.s.agent("codex", WAIT, "%1")
-        self.s.agent("claude", CLAUDE, "%2")
+        self.s.agent("codex", "fixture", "%1")
+        self.s.agent("claude", "fixture", "%2")
         self.s.cli("install")
+        self.s.enqueue(Event.REQUEST, "%1")
+        self.s.enqueue(Event.NOTIFY, "%2", wake=True)
         eventually(lambda: self.s.run("list-panes", "-a", "-F", "#{@am_mark}", "-f", "#{@am_mark}") == "W\nW")
         self.client = self.s.attach()
         self.server = Server.connect(self.s.socket)
@@ -36,8 +39,7 @@ class NavigationTest(TmuxTest):
         target = "%1"
         waiting = [row for row in inventory.rows(self.server) if row.ref.pane == target]
         self.assertEqual(waiting[0].state.mark, "W")
-        (self.s.home / target).write_text(WORK)
-        self.s.capture_until(target, "Working")
+        self.s.enqueue(Event.TOOL, target)
         self.s.cli("scan")
         self.assertEqual(self.s.run("display", "-pt", target, "#{@am_mark}"), "R")
         args = Namespace(command="jump", action="attention", client=client.name, source=None)

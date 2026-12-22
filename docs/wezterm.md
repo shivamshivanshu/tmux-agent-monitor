@@ -31,7 +31,7 @@ follow the existing monitor timer or every fifth polling tick.
 
 ## Optional alerts
 
-Both publishing and monitor alerts start off. First enable summary or detail on a trusted terminal. Check that **only hooks using this updated monitor, or no hooks**, send alerts. Disable unrelated notifiers yourself. The monitor cannot detect them. Then choose one attached client per tmux server.
+Both publishing and monitor alerts start off. First enable summary or detail on a trusted terminal. Install the [agent hooks](../README.md#agent-hooks) and check that only hooks using this updated monitor send alerts. Disable unrelated notifiers yourself. The monitor cannot detect them. Then choose one attached client per tmux server.
 
 ```sh
 bin/agent-monitor alerts on --confirm-hooks
@@ -40,11 +40,11 @@ bin/agent-monitor alerts off
 bin/agent-monitor alerts restore-hooks
 ```
 
-`on` silences the updated hooks on this server while they continue to report state. The first full scan after opt-in silently records existing requests. New approval and input prompts must still be visible to the scanner after a one-second grace period. Simultaneous requests share one OSC 9 notification. Hidden panes count even when their rows do not fit the snapshot. The notification carries fixed text only. Agent Desk never creates a toast from status data.
+`on` silences the updated hooks on this server while they continue to report state. The first full scan after opt-in silently records existing requests. A new WAIT must persist for one second. Repeated requests and reason changes preserve the original deadline. Progress or a fresh prompt followed by another WAIT starts a new grace period, even between scans. Stop, Interrupt and SessionEnd cancel the wait. Before sending, the monitor verifies the same active process, unchanged record and empty event inbox. Simultaneous requests share one OSC 9 notification. Hidden panes count even when their rows do not fit the snapshot. The notification carries fixed text only. Agent Desk never creates a toast from status data.
 
 `off` stops monitor alerts. It leaves hook ownership unchanged. Detach, publishing off for the recipient, reload or disable also revoke the destination. After handoff, hooks stay silent until `restore-hooks`, which also stops monitor alerts and works after disable. Hooks outside tmux are unaffected. Use `off` before selecting another client. A new server starts with the original hook routing.
 
-Delivery is best effort. An uncertain identity, monitoring gap of 30 seconds, busy terminal or interrupted send can suppress a request. The monitor never retries a toast. It cannot distinguish consecutive prompts without a committed state transition. Use a trusted terminal path, since terminal escapes do not authenticate senders.
+Delivery is best effort. An uncertain identity, monitoring gap of 30 seconds, busy terminal or interrupted send can suppress a request. The monitor never retries a toast. Codex may approve a request automatically. If the next progress event is late or missing, the monitor can still notify you. Use a trusted terminal path, since terminal escapes do not authenticate senders.
 
 ## Wire format
 

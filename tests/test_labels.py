@@ -3,13 +3,13 @@ import subprocess
 from monitor import inventory, labels
 from monitor.picker import Picker
 from monitor.tmux import Server
-from tests.support import IDLE, TmuxTest, eventually
+from tests.support import TmuxTest, eventually
 
 
 class LabelTest(TmuxTest):
     def test_literal_and_reload_reset(self) -> None:
         self.s.run("set", "-g", "@agent-monitor-side-start", "off")
-        self.s.agent("codex", IDLE)
+        self.s.agent("codex", "fixture")
         self.s.cli("install")
         c = self.s.attach()
         eventually(lambda: self.s.run("display", "-p", "#{@am_record}"))
@@ -47,7 +47,7 @@ class LabelTest(TmuxTest):
         picker.key("\t")
         picker.refresh()
         self.assertFalse(picker.items)
-        self.s.agent("codex", IDLE)
+        self.s.agent("codex", "fixture")
         self.s.cli("scan")
         picker.refresh()
         self.assertTrue(picker.selected.name.startswith("first"))

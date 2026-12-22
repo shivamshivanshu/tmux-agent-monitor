@@ -273,8 +273,6 @@ def collect(server: Server) -> Capture:
     chats = {}
 
     def visit_chat(ref: PaneRef, name: str, cwd: str, revision: str) -> None:
-        if ref.ignored:
-            return
         candidates = owners[ref.root]
         owner = process.identify(ref, candidates)
         if (not isinstance(owner, Identity) or owner.stopped

@@ -11,7 +11,7 @@ from .installation import PREFIX_KEY, manifest, setting
 from .tmux import Server, TmuxError
 
 KEYS = dict(attention="A", side="B", picker="G", next="J", previous="K", peek="V", back="Q", label="N")
-COUNTERS = "launches scans captures candidates stale failures deferred elapsed_ms".split()
+COUNTERS = "launches scans candidates stale deferred elapsed_ms".split()
 
 
 def side_settings(server: Server, warnings: list[str], session_side: bool) -> sidebar.Settings:
@@ -152,17 +152,11 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
             restore_format(server, name, before, after)
     # TPM can load before the first pane, and persistent servers can lose the last one.
     for ref in inventory.read(server) if sessions and (had_epoch or not reload) else ():
+        keys: tuple[str, ...] = ("record", "mark", "ignore", "inbox")
         if not reload:
-            server.publish(*(f"set -pu -t {ref.pane} @am_{key}"
-                             for key in ("record", "mark", "ignore", "label", "inbox", "chat_revision", "launch")))
-        else:
-            if ref.inbox:
-                server.publish(f"set -pu -t {ref.pane} @am_inbox")
-            state = codec.decode(ref.record)
-            if state and state.revision:
-                token = codec.encode(replace(state, revision=0, redraw=None))
-                server.publish(f"set -p -t {ref.pane} @am_record {token}")
-    owned = {"@am_" + k for k in [*COUNTERS, "backend", "follow", "periodic", "queued", "rescue", "worker",
+            keys += ("label", "chat_revision", "launch")
+        server.publish(*(f"set -pu -t {ref.pane} @am_{key}" for key in keys))
+    owned = {"@am_" + k for k in [*COUNTERS, "captures", "failures", "backend", "follow", "periodic", "queued", "rescue", "worker",
                                    "restoring", "session_side", "side_config", "cursor", "clock", "due", "last_scan", "W", "D", "R"]}
     if not reload or not session_side:
         owned.add("@am_save_views")

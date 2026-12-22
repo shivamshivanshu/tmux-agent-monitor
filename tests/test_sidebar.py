@@ -4,8 +4,9 @@ from dataclasses import dataclass
 from unittest.mock import patch
 
 from monitor import inventory, sidebar
+from monitor.model import Event
 from monitor.tmux import Server, TmuxError
-from tests.support import WAIT, TmuxTest, eventually
+from tests.support import TmuxTest, eventually
 
 
 @dataclass(frozen=True)
@@ -234,7 +235,8 @@ class SidebarTest(TmuxTest):
         self.assertEqual(self.state(replacement, "#{pane_dead}"), "0")
 
     def test_return_to_respawned_work_pane_before_reconciliation(self) -> None:
-        self.s.agent("codex", WAIT)
+        self.s.agent("codex", "fixture")
+        self.s.enqueue(Event.REQUEST)
         self.s.cli("scan")
         pane = self.toggle()
         with self.server.writer():
@@ -273,8 +275,10 @@ class SidebarTest(TmuxTest):
 
     def test_enter_and_return_same_and_other_session(self) -> None:
         self.s.run("new-window", "-d", "sleep 600", ";", "new", "-ds", "other", "sleep 600")
-        self.s.agent("codex", WAIT, "%1")
-        self.s.agent("codex", WAIT, "%2")
+        self.s.agent("codex", "fixture", "%1")
+        self.s.agent("codex", "fixture", "%2")
+        self.s.enqueue(Event.REQUEST, "%1")
+        self.s.enqueue(Event.REQUEST, "%2")
         self.s.cli("scan")
         other = self.s.attach("other")
         other.send(b"\x02B")

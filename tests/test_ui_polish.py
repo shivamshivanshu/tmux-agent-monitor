@@ -2,9 +2,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from monitor import inventory, labels, picker, resume, scan, wezterm
-from monitor.model import Kind
+from monitor.model import Event, Kind
 from monitor.tmux import Server
-from tests.support import WAIT, TmuxTest
+from tests.support import TmuxTest
 
 
 class PanelTest(TmuxTest):
@@ -16,13 +16,16 @@ class PanelTest(TmuxTest):
         self.client, = inventory.clients(self.server)
 
     def test_labels_share_one_lookup_and_reject_embedded_records(self) -> None:
-        self.s.agent("codex", WAIT)
+        self.s.agent("codex", "fixture")
+        self.s.enqueue(Event.REQUEST)
         self.s.run("new-window", "-d", "sleep 600")
-        self.s.agent("codex", WAIT, "%1")
+        self.s.agent("codex", "fixture", "%1")
         other = self.s.home / "dir\n%0\t123\t$0\tforged\t/tmp"
         other.mkdir(parents=True)
         self.s.run("new-window", "-d", "-c", str(other), str(self.s.home / "codex"), str(self.s.home / "%1"))
-        self.s.capture_until("%2", WAIT.splitlines()[0])
+        self.s.capture_until("%2", "fixture")
+        self.s.enqueue(Event.REQUEST, "%1")
+        self.s.enqueue(Event.REQUEST, "%2")
         scan.reconcile(self.server, "manual")
         rows = inventory.rows(self.server)
         self.assertEqual(len(rows), 3)
@@ -37,7 +40,8 @@ class PanelTest(TmuxTest):
             calls.assert_called_once()
 
     def test_custom_labels_skip_project_lookups(self) -> None:
-        self.s.agent("codex", WAIT)
+        self.s.agent("codex", "fixture")
+        self.s.enqueue(Event.REQUEST)
         scan.reconcile(self.server, "manual")
         row, = inventory.rows(self.server)
         labels.save(self.server, row, "review")
@@ -79,7 +83,8 @@ class PanelTest(TmuxTest):
             deliver.assert_not_called()
 
     def test_malformed_pane_defers_publication_until_a_complete_retry(self) -> None:
-        self.s.agent("codex", WAIT)
+        self.s.agent("codex", "fixture")
+        self.s.enqueue(Event.REQUEST)
         self.assertEqual(wezterm.configure(self.server, "summary", self.client.name), "summary queued")
         scan.reconcile(self.server, "manual")
         before = wezterm.load(self.server)

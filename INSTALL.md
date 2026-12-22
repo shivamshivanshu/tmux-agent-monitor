@@ -44,7 +44,11 @@ set -g @agent-monitor-key-label 'N'
    prefix is **Ctrl-B**. If you already installed the plugin, use **Shift-U**
    and select `tmux-agent-monitor` to update it. Reload the configuration
    after the update so the running server uses the new hooks and worker.
-3. Press **prefix + B** to toggle the panel. Use **prefix + G** for the wide
+3. [Install or refresh the agent hooks](README.md#agent-hooks) on each host
+   and restart your agents. Verify six Claude hooks and seven Codex hooks,
+   including `Interrupt`. Review Codex trust in `/hooks`. Use one registration
+   per event. Without status events, discovered agents remain IDLE.
+4. Press **prefix + B** to toggle the panel. Use **prefix + G** for the wide
    picker, including on small or zoomed windows. In either list, press
    **a** to show just waiting agents and unseen completions.
 
@@ -127,8 +131,8 @@ bypasses the monitor. Close the sidebar before using an unprotected save path.
 
 ### Resuming saved chats
 
-Install or refresh the [Claude Code and Codex hooks](README.md#optional-agent-hooks)
-and check all six registrations and Codex trust. Use the same
+Install or refresh the [Claude Code and Codex hooks](README.md#agent-hooks)
+and verify the registrations and Codex trust. Use the same
 `XDG_STATE_HOME` or home directory in tmux, the hooks and your shell.
 Uncomment the resume option and reload. With `manual`, run
 `bin/agent-monitor resume save` from the plugin directory and use
@@ -181,8 +185,9 @@ bin/agent-monitor list
 before an upgrade, use `bin/agent-monitor doctor --probe`. It starts and
 removes a separate server. See [diagnostics](README.md#diagnostics-and-limits).
 
-Screen detection works immediately. For desktop alerts and agent events,
-follow the [optional Claude Code and Codex hook setup](README.md#optional-agent-hooks).
+Submit a prompt to a running agent. Use `bin/agent-monitor explain %1 --json`
+with the agent's pane ID to check process and hook evidence. If it still
+shows `no-hook`, check plugin registration, Codex trust and the checkout path.
 
 ### Optional WezTerm publisher
 

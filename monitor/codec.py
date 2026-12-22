@@ -2,14 +2,12 @@ import base64
 import hashlib
 import json
 import re
-from dataclasses import fields
 
 from .agents import AGENTS
 from .model import Event, Hint, Kind, PaneState, Phase, WaitReason
 
 MAX_TOKEN = 1024
-_VERSION = "v1_"
-_HOOK_FIELDS = tuple(f for f in fields(PaneState) if f.name in ("session", "turn", "revision", "closed", "redraw"))
+_VERSION = "v2_"
 _NAME = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
 
 
@@ -23,7 +21,7 @@ def _metadata(item: PaneState | Hint) -> bool:
         and isinstance(item.fingerprint, str)
         and re.fullmatch("[0-9a-f]{32}", item.fingerprint) is not None
         and all(isinstance(key, str) and re.fullmatch("(?:[0-9a-f]{32})?", key)
-                for key in (item.session, item.turn))
+                for key in (item.session, item.turn, item.previous_turn))
         and type(item.revision) is int and 0 <= item.revision < 2**63
     )
 
@@ -33,18 +31,16 @@ def _valid(state: PaneState) -> bool:
         _metadata(state)
         and isinstance(state.phase, Phase)
         and type(state.closed) is bool
-        and (state.redraw is None or _timestamp(state.redraw))
+        and (state.held is None or isinstance(state.held, Phase))
+        and ((state.phase in (Phase.SUSPENDED, Phase.UNKNOWN)) == (state.held is not None))
+        and ((state.held is None and state.held_rule == "") or (
+            state.held in (Phase.IDLE, Phase.WORKING, Phase.WAITING)
+            and isinstance(state.held_rule, str) and _NAME.fullmatch(state.held_rule) is not None))
         and all(isinstance(name, str) and _NAME.fullmatch(name)
                 for name in (state.rule, state.source))
-        and all(type(flag) is bool for flag in (state.unread, state.seen))
-        and all(type(size) is int and 0 <= size < 2**32 for size in (state.width, state.height))
-        and (state.generation is None or
-             (type(state.generation) is int and 0 <= state.generation < 2**64))
+        and type(state.unread) is bool
         and _timestamp(state.since)
-        and (state.uncertain is None or _timestamp(state.uncertain))
-        and (state.ready is None or (_timestamp(state.ready) and state.armed))
-        and (not state.seen or state.ready is not None)
-        and (not state.unread or state.phase not in (Phase.WORKING, Phase.WAITING))
+        and (not state.unread or (state.held or state.phase) == Phase.IDLE)
     )
 
 
@@ -72,18 +68,15 @@ def _decode(token: str) -> dict:
 def encode(state: PaneState) -> str:
     if not _valid(state):
         raise ValueError("invalid pane state")
-    data = vars(state).copy()
-    # Preserve the canonical encoding of pre-hook records.
-    for field in _HOOK_FIELDS:
-        if data[field.name] == field.default:
-            del data[field.name]
-    return _encode(data)
+    return _encode(vars(state))
 
 
 def decode(token: str) -> PaneState | None:
     try:
         data = _decode(token)
         data["phase"] = Phase(data["phase"])
+        if data.get("held") is not None:
+            data["held"] = Phase(data["held"])
         state = PaneState(**data)
         return state if encode(state) == token else None
     except ValueError, TypeError, KeyError:
@@ -94,10 +87,13 @@ def encode_hint(hint: Hint) -> str:
     if not (_metadata(hint) and hint.revision and type(hint.opened) is bool
             and isinstance(hint.epoch, str) and re.fullmatch("[a-f0-9]{24}", hint.epoch)
             and isinstance(hint.event, Event)
-            and (hint.event != Event.NOTIFY or hint.event == AGENTS[hint.kind].ATTENTION_EVENT)
-            and (hint.reason is None or (hint.event == Event.NOTIFY and isinstance(hint.reason, WaitReason)
-                                        and hint.reason in AGENTS[hint.kind].NOTIFICATION_TYPES.values()))
-            and hint.event != Event.REQUEST):
+            and type(hint.acknowledged) is bool and (not hint.acknowledged or hint.event == Event.STOP)
+            and (hint.event not in (Event.REQUEST, Event.NOTIFY)
+                 or hint.event == AGENTS[hint.kind].ATTENTION_EVENT)
+            and (hint.event != Event.INTERRUPT or hint.kind == Kind.CODEX)
+            and (hint.event != Event.STOP or (hint.session and (hint.turn or hint.kind == Kind.CLAUDE)))
+            and (isinstance(hint.reason, WaitReason) and hint.reason in AGENTS[hint.kind].NOTIFICATION_TYPES.values()
+                 if hint.event == Event.NOTIFY else hint.reason is None)):
         raise ValueError("invalid hint")
     data = vars(hint).copy()
     if hint.reason is None:

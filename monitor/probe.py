@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import install, inventory, schedule
+from . import install, inventory, process, schedule
 from .tmux import Server, TmuxError
 
 
@@ -57,7 +57,7 @@ def exercise(server: Server) -> str:
     if len(refs) != 1:
         raise TmuxError("probe failed: pane inventory")
     work = refs[0]
-    require(lambda: "ready" in server.viewport(work).text, "capture")
+    require(lambda: work.root in process.snapshot([work]), "pane process")
     server.call("set-hook", "-g", "after-split-window", "set -s @split delivered")
     side = server.call("split-window", "-hdfP", "-F", "#{pane_id}", "-l", "34", "-t", work.pane, "sleep 30")
     require(lambda: server.call("show", "-sqv", "@split") == "delivered", "split hook")
@@ -75,7 +75,7 @@ def probe() -> str:
                    TMUX_AGENT_MONITOR_PYTHON=sys.executable, SHELL="/bin/sh", TERM="xterm-256color", LC_ALL="C.UTF-8")
         try:
             subprocess.run(["tmux", "-S", socket, "-f", "/dev/null", "new-session", "-d",
-                            "-x", "120", "-y", "30", "printf ready; while read word; do echo changed; done"],
+                            "-x", "120", "-y", "30", "while read word; do echo changed; done"],
                            env=env, check=True, timeout=5)
             server = Server.connect(socket)
             return "isolated probe passed\n" + exercise(server)

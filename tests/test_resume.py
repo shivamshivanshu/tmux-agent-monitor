@@ -99,6 +99,16 @@ class Capture(Fixture):
                 resume.save(self.server)
             self.assertFalse(Path(self.s.env["XDG_STATE_HOME"]).exists())
 
+    def test_capture_uses_fresh_owner_after_ignored_shell(self) -> None:
+        self.install()
+        with self.server.writer():
+            self.agent()
+            self.s.run("set", "-pt", "%0", "@am_ignore", "1")
+            self.hook(A)
+            self.assertEqual(len(resume.collect(self.server).chats), 1)
+            self.agent()
+            self.assertFalse(resume.collect(self.server).chats)
+
     def test_capture_order_invalidation_and_privacy(self) -> None:
         self.install()
         self.agent()

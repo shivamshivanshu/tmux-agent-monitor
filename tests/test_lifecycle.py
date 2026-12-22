@@ -1,8 +1,9 @@
 import subprocess
 
 from monitor import install, resurrect
+from monitor.model import Event
 from monitor.tmux import Server, TmuxError
-from tests.support import CLI, ROOT, WORK, TmuxTest, eventually
+from tests.support import CLI, ROOT, TmuxTest, eventually
 
 
 class LifecycleTest(TmuxTest):
@@ -37,10 +38,11 @@ class LifecycleTest(TmuxTest):
         self.assertNotIn("am-", self.s.run("show-hooks", "-g"))
 
     def test_epoch_and_two_sockets(self) -> None:
-        self.s.agent("codex", WORK)
+        self.s.agent("codex", "fixture")
         self.s.run("run-shell", str(ROOT / "agent-monitor.tmux"))
         old = Server.connect(self.s.socket)
         self.s.cli("install")
+        self.s.enqueue(Event.PROMPT, wake=True)
         old.publish("set -s @am_old_epoch 1")
         with self.assertRaises(TmuxError), old.writer():
             self.fail()

@@ -5,12 +5,8 @@ import shlex
 import subprocess
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from .tmux import Server
-
-if TYPE_CHECKING:
-    from .scan import GenerationCache
 
 CLI = str(Path(__file__).resolve().parents[1] / "bin/agent-monitor")
 WATCH = "@am_watch::#{W:#{window_id}#{P:#{pane_id}-#{pane_current_command}-#{?#{@am_ignore},_,#{pane_output_generation}}|}}"
@@ -94,8 +90,7 @@ def worker(server: Server) -> None:
     with server.worker():
         count_launch(server)
         server.publish(f"set -s @am_worker {os.getpid()}")
-        cache: GenerationCache = {}
-        fire(server, "bootstrap", "", cache=cache)
+        fire(server, "bootstrap", "")
         idle = "#{&&:" + server.guard + ",#{!:#{@am_queued}}}"
         timeout = interval(server.call("show", "-sqv", "@am_backend")) + 2
         while True:
@@ -107,10 +102,10 @@ def worker(server: Server) -> None:
             except subprocess.CalledProcessError:
                 return
             time.sleep(0.06)
-            fire(server, "wake", "", cache=cache)
+            fire(server, "wake", "")
 
 
-def fire(server: Server, trigger: str, ticket: str, *, cache: GenerationCache | None = None) -> None:
+def fire(server: Server, trigger: str, ticket: str) -> None:
     from .scan import reconcile
 
     if trigger not in ("bootstrap", "wake"):
@@ -141,8 +136,6 @@ def fire(server: Server, trigger: str, ticket: str, *, cache: GenerationCache | 
             arm(server, "periodic", interval(backend))
         # With exit-empty off the timer must survive, but list-panes has no target.
         if not sessions:
-            if cache is not None:
-                cache.clear()
             return
         start = time.monotonic()
         if trigger != "follow":
@@ -151,10 +144,10 @@ def fire(server: Server, trigger: str, ticket: str, *, cache: GenerationCache | 
         if session_side == "1":
             from . import sidebar
             temporary = sidebar.sync(server)
-        stats = reconcile(server, trigger, temporary=temporary, cache=cache)
+        stats = reconcile(server, trigger, temporary=temporary)
         if trigger in ("periodic", "bootstrap"):
             cleanup_clients(server)
-        again = stats.pending or stats.deferred or stats.stale or trigger == "bootstrap"
+        again = stats.deferred or stats.stale or trigger == "bootstrap"
         if wezterm == "1":
             from .wezterm import publish
             publish(server, 10 // interval(backend) if tick else 0)
@@ -164,8 +157,8 @@ def fire(server: Server, trigger: str, ticket: str, *, cache: GenerationCache | 
         if again and not follow:
             arm(server, "follow", 1)
         if diagnostics == "on":
-            counters = dict(scans=1, captures=stats.captures, candidates=stats.candidates,
-                            stale=stats.stale, failures=stats.failures, deferred=stats.deferred,
+            counters = dict(scans=1, candidates=stats.candidates,
+                            stale=stats.stale, deferred=stats.deferred,
                             elapsed_ms=round((time.monotonic() - start) * 1000))
             server.publish(*(f"set -sF @am_{k} '#{{e|+:#{{@am_{k}}},{v}}}'" for k, v in counters.items()))
 

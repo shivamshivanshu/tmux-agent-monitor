@@ -30,9 +30,12 @@ Reload your configuration and press **prefix + I** to install. Use
 **prefix + B** to hide or reopen the sidebar.
 
 [Copy the full Quickstart configuration](INSTALL.md#quickstart) for panel
-sizing, startup, key bindings and tmux-resurrect. The monitor works
-without agent hooks. Desktop notifications come from [optional hooks](#optional-agent-hooks)
-or an explicitly selected [monitor attachment](docs/wezterm.md#optional-alerts).
+sizing, startup, key bindings and tmux-resurrect.
+
+**Install the [agent hooks](#agent-hooks) on each host for RUN, WAIT and DONE.**
+Until the first status event, a verified agent appears as IDLE. Hooks also
+send desktop notifications unless you hand them off to an explicitly selected
+[monitor attachment](docs/wezterm.md#optional-alerts).
 
 ## Controls
 
@@ -123,7 +126,7 @@ are skipped. Check `doctor` for conflicts. If your existing config sets
 ## Resume a chat
 
 This is opt-in. Enable `@agent-monitor-resume manual` and install the
-[agent hooks](#optional-agent-hooks). From the plugin directory inside tmux,
+[agent hooks](#agent-hooks). From the plugin directory inside tmux,
 run `bin/agent-monitor resume save`. Press **prefix + G**, then **r**,
 even if there are no live agents. Select a saved chat with j/k or arrows.
 Escape returns to the live list. Enter opens a new window in your session
@@ -158,7 +161,7 @@ scrollback. To stop capture, set the option to `off` and reload. Run
 even outside tmux or after disabling the monitor. This leaves CLI histories
 and upstream backups untouched.
 
-## Optional agent hooks
+## Agent hooks
 
 Use **one registration per event**. If your existing hook commands forward
 to `bin/agent-monitor-hook`, skip the marketplace installation to avoid
@@ -191,28 +194,47 @@ codex plugin marketplace add "$PWD"
 codex plugin add monitor-hooks@tmux-agent-monitor
 ```
 
-Restart the agents. Check `claude plugin details monitor-hooks@tmux-agent-monitor`
-and review and trust the Codex commands in `/hooks`. Recheck after plugin changes.
-For an existing installation, refresh or reinstall the hook plugins from
-the updated marketplace and restart both agents. Verify **six** hooks per
-agent and recheck Codex trust. `SessionStart` is capture-only for resume.
-`UserPromptSubmit` and `PostToolUse` signal work,
-`Stop` can confirm completion and `SessionEnd` releases a matching session.
-The attention hook sends one OSC 9 toast for Claude `Notification` of type
-`permission_prompt` or `elicitation_dialog`, or Codex `PermissionRequest`.
-Codex requests trigger a screen check because approval can be automatic.
+After updating the checkout, refresh or reinstall the hook plugins from
+the updated marketplace on each host. Restart the agents. Verify **six Claude
+hooks** with `claude plugin details monitor-hooks@tmux-agent-monitor` and
+**seven Codex hooks** in `/hooks`. Review and trust the updated Codex commands,
+including `Interrupt`. For manual registrations, match the events and arguments
+in [Claude's manifest](plugins/claude/hooks/hooks.json) and
+[Codex's manifest](plugins/codex/hooks/hooks.json).
+
+| Hook | Effect |
+|---|---|
+| `SessionStart` | Capture for opt-in chat resume only |
+| `UserPromptSubmit` | Open a turn and show RUN |
+| `PostToolUse` | Resume RUN within an open turn |
+| Claude `Notification` with `permission_prompt` or `elicitation_dialog` | WAIT for permission or an answer |
+| Codex `PermissionRequest` | WAIT for approval |
+| `Stop` | Return to IDLE, showing DONE for an unseen completion |
+| Codex `Interrupt` | Return to IDLE without DONE |
+| `SessionEnd` | Release the matching session and clear its status |
+
+A new prompt reopens a closed turn. The monitor rejects conflicting session
+and turn IDs. Stop needs both IDs, except that Claude can omit the turn ID
+in an open matching session. Such events are ordered by receipt. A repeated
+Claude Stop without a turn ID can appear genuine after the next prompt in
+the same session.
+
+The two WAIT routes send an OSC 9 toast by default. Codex may approve a
+request automatically. A subsequent progress or terminal event clears WAIT,
+but a notification may already have been sent.
 
 Toasts go directly to the attached tmux client's terminal or to the controlling
 terminal outside tmux. They include the working directory basename and message
 when supplied. A detached session has no toast destination. Status reports store
 only event metadata and hashed identities. [Chat resume](#resume-a-chat)
-adds a separate private file. It ignores reports it
-can't attribute to a live agent and continues sampling the screen.
+adds a separate private file. State and resume updates require a top-level
+reporter that can be traced to the pane's live agent process.
 
-To roll back to screen detection alone, disable the hook plugin or remove the
-corresponding user registrations, restart the agents and verify their hooks.
-Disable the old registration before switching between plugins. Disabling the
-tmux monitor alone leaves hook ownership unchanged. If you handed off alerts to the monitor, use `bin/agent-monitor alerts restore-hooks` to resume hook notifications.
+To stop reporting, disable the hook plugin or remove your registrations and
+restart the agents. Reload the monitor to clear outstanding status. Disabling
+the tmux monitor alone leaves hook ownership unchanged. If you handed off
+alerts to the monitor, use `bin/agent-monitor alerts restore-hooks` to resume
+hook notifications.
 
 ## Agent feed v1
 
@@ -227,7 +249,7 @@ reloading the monitor clears the opt-in.
 
 A separate WezTerm reader must consume the `TMUX_AGENT_DESK_V1` user variable
 to display the feed. Publishing leaves unread agents unchanged and sends no
-notifications by default. For confirmed requests only, see [optional alerts](docs/wezterm.md#optional-alerts). See the [transport, privacy and delivery limits](docs/wezterm.md).
+notifications by default. For requests that persist through a one-second grace period, see [optional alerts](docs/wezterm.md#optional-alerts). See the [transport, privacy and delivery limits](docs/wezterm.md).
 
 ## Diagnostics and limits
 
@@ -238,8 +260,8 @@ a missing watcher. If another command owns `@am_watch`, resolve the conflict
 first. Reload and disable leave that command in place.
 
 Run `bin/agent-monitor doctor --probe` to test the binary on PATH in a
-disposable server without loading your config. It checks capture, split
-geometry, focus, hook delivery and whether the installed watcher triggers
+disposable server without loading your config. It checks pane processes, split
+geometry, focus, tmux hook delivery and whether the installed watcher triggers
 a scan. On the polling backend it waits for a completed periodic scan.
 The probe uses the selected Python for its own workers, even outside
 tmux. It does not accept `-S`.
@@ -262,16 +284,24 @@ One local worker per server handles scans and exits on disable or server
 shutdown. A tmux timer restarts a lost worker. When tmux provides monitor
 hooks and output generations, the monitor uses events and a 10-second
 recovery pass. The fallback polls every two seconds. Run `scan` for immediate reconciliation and reload
-if doctor shows a missing heartbeat. Sampling can miss short prompts, hidden
-processes, renamed binaries, nested terminals and opaque wrappers. The monitor checks for the exact
-process names `claude` and `codex` and their supported script launchers. On macOS, a process
+if doctor shows a missing heartbeat. A scan verifies processes and applies
+pending events. Only an explicit preview reads terminal contents, up to 64 KiB.
+Missed hooks can leave stale status until another event arrives.
+
+Discovery checks for the exact process names `claude` and `codex` and their
+supported script launchers. Hidden processes, renamed binaries, nested
+terminals and opaque wrappers may prevent discovery. On macOS, a process
 named like `2.1.354` also counts as Claude when the running executable matches
 `~/.local/share/claude/versions/<version>` exactly. This works across upgrades
-even if the launcher symlink has moved. Capture is bounded to 64 KiB, with no history
-or persistent screen log. A changed UI can remain unknown. An uncertain frame
-holds the old display for up to five seconds and breaks completion tracking.
-Without hook evidence, two ready observations at least 500 ms apart confirm
-completion. The selected pane of any interactive viewer clears unread outside
+even if the launcher symlink has moved.
+
+A stopped agent shows SUSPENDED. A temporary failure to verify a known
+agent shows UNKNOWN. Both preserve the previous phase, its age, unread
+status and pending events. When the same process returns, the monitor
+restores its state or applies newer events. Exit, replacement and reload
+discard the old status and pending events. A reload keeps matching labels.
+
+The selected pane of any interactive viewer clears unread outside
 copy mode and this plugin's popups. With focus reporting enabled the client
 must also be focused.
 Only the opt-in resume file survives a server restart.

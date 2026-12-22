@@ -6,9 +6,9 @@ from unittest.mock import Mock, patch
 
 from monitor import inventory, labels, navigate, picker, sidebar
 from monitor.inventory import clients
-from monitor.model import Phase
+from monitor.model import Event, Phase
 from monitor.tmux import Server, TmuxError
-from tests.support import IDLE, WAIT, WORK, TmuxTest, eventually
+from tests.support import TmuxTest, eventually
 
 
 class PickerTest(TmuxTest):
@@ -17,8 +17,9 @@ class PickerTest(TmuxTest):
         self.s.run("set", "-g", "@agent-monitor-side-mode", "popup", ";", "split-window", "-d", "sleep 600")
         self.s.run("resize-pane", "-Zt", "%0")
         self.s.run("new", "-ds", "two", "sleep 600")
-        self.s.agent("codex", "tool\n\n\n\n\n" + WAIT, "%2")
+        self.s.agent("codex", "tool\n\n\n\n\nPreview the following command", "%2")
         self.s.cli("install")
+        self.s.enqueue(Event.REQUEST, "%2", wake=True)
         self.c = self.s.attach()
         self.server = Server.connect(self.s.socket)
         self.place_marker_under_panel("%0")
@@ -83,9 +84,10 @@ class PickerTest(TmuxTest):
 
     def prepare_mouse_list(self) -> None:
         self.s.run("set", "-g", "mouse", "on")
-        self.s.agent("codex", IDLE, "%0")
+        self.s.agent("codex", "fixture", "%0")
         # The top row is visible before the popup releases input. Row 7, column 91 is under both popups.
-        self.s.agent("codex", "work" + "\n" * 6 + " " * 90 + "visible-work\n" + WORK, "%1")
+        self.s.agent("codex", "work" + "\n" * 6 + " " * 90 + "visible-work", "%1")
+        self.s.enqueue(Event.PROMPT, "%1")
         self.s.cli("scan")
 
     def test_mouse_click_jumps_in_both_popups(self) -> None:
@@ -109,7 +111,8 @@ class PickerTest(TmuxTest):
         self.assertEqual(clients(self.server)[0].pane, "%1")
 
     def test_mouse_targets_only_displayed_live_rows(self) -> None:
-        self.s.agent("codex", WORK, "%1")
+        self.s.agent("codex", "fixture", "%1")
+        self.s.enqueue(Event.PROMPT, "%1")
         self.s.cli("scan")
         panel = picker.Picker(self.server, clients(self.server)[0], "wide")
         panel.refresh()
@@ -137,6 +140,7 @@ class PickerTest(TmuxTest):
         self.s.run("resize-pane", "-Zt", "%0", ";", "set", "-g", "@agent-monitor-side-mode", "session",
                    ";", "set", "-g", "@agent-monitor-side-start", "off")
         self.s.cli("install")
+        self.s.enqueue(Event.REQUEST, "%2")
         self.prepare_mouse_list()
         self.c.send(b"\x02B")
 
@@ -168,14 +172,14 @@ class PickerTest(TmuxTest):
             self.wait_for_dismissal()
 
     def test_enter_revalidates_attention_without_selecting_a_replacement(self) -> None:
-        self.s.agent("codex", WAIT, "%1")
+        self.s.agent("codex", "fixture", "%1")
+        self.s.enqueue(Event.REQUEST, "%1")
         self.s.cli("scan")
         panel = picker.Picker(self.server, clients(self.server)[0], "side")
         panel.key("a")
         panel.refresh()
         pane = panel.selected.row.ref.pane
-        (self.s.home / pane).write_text(WORK)
-        self.s.capture_until(pane, "Working")
+        self.s.enqueue(Event.TOOL, pane)
         self.s.cli("scan")
         self.assertEqual(self.s.run("display", "-pt", pane, "#{@am_mark}"), "R")
         self.assertFalse(navigate.jump(self.server, panel.client, panel.selected.row, attention_only=True))
@@ -192,10 +196,12 @@ class PickerTest(TmuxTest):
 
     def test_rendered_session_rows_and_edit_keys(self) -> None:
         self.s.run("resize-pane", "-Zt", "%0")
-        self.s.agent("codex", WAIT)
+        self.s.agent("codex", "fixture")
         self.s.run("set", "-g", "@agent-monitor-side-mode", "session",
                    ";", "set", "-g", "@agent-monitor-side-start", "off")
         self.s.cli("install")
+        self.s.enqueue(Event.REQUEST)
+        self.s.enqueue(Event.REQUEST, "%2")
         self.s.cli("scan")
         server = Server.connect(self.s.socket)
         for row in inventory.rows(server):
@@ -232,7 +238,7 @@ class PickerTest(TmuxTest):
         row, = inventory.rows(self.server)
         done = replace(row, ref=replace(row.ref, pane="%1", index=1),
                        state=replace(row.state, phase=Phase.IDLE, unread=True, since=100))
-        unknown = replace(row, state=replace(row.state, phase=Phase.UNKNOWN, rule="partial-prompt"))
+        unknown = replace(row, state=replace(row.state, phase=Phase.UNKNOWN, rule="unverified"))
         panel.key("a")
         with patch.object(inventory, "rows", return_value=[row, done]):
             panel.refresh()
@@ -253,7 +259,7 @@ class PickerTest(TmuxTest):
             self.assertEqual(style, curses.A_REVERSE)
             panel.key("j")
             panel.draw(win)
-            self.assertIn("Incomplete prompt", win.addstr.call_args_list[-2].args[2])
+            self.assertIn("Cannot verify process", win.addstr.call_args_list[-2].args[2])
         state = replace(row.state, rule="untrusted")
         item = picker.Item(replace(row, state=state), row.ref.aliases[0], "name")
         self.assertEqual(item.detail, "Waiting for input")
@@ -273,7 +279,7 @@ class PickerTest(TmuxTest):
                     current = next(responses)
                     if current == "timeout":
                         raise TmuxError("timeout")
-                    return super().call(*args[:3], f"{current} @0 {identity}", *args[4:])
+                    return f"{current} @0 {identity}\n" + super().call(*inventory.CLIENTS)
                 return super().call(*args)
 
         screen = Mock()

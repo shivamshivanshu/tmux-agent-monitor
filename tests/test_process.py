@@ -39,7 +39,7 @@ class ProcessTest(TestCase):
 
     def test_exact_match_and_ancestry(self) -> None:
         tty = "null" if sys.platform == "darwin" else str(os.stat("/dev/null").st_rdev)
-        ref = PaneRef("%0", (Alias("$0", "@0", 0),), 0, "/dev/null", 1, 80, 24, False, 0)
+        ref = PaneRef("%0", (Alias("$0", "@0", 0),), 0, "/dev/null", 1, 80, 24, False)
         shell = Process(1, 0, 1, tty, 2, "S", "100", "bash")
         child = Process(2, 1, 2, tty, 2, "S", "200", "codex")
         for name, args in [("codex", ["exec"]), ("claude", ["-p"]), ("ssh", ["codex"]),
@@ -62,7 +62,7 @@ class ProcessTest(TestCase):
         self.assertEqual(owner, identify(ref, {1: replace(shell, foreground=3), 2: agent, 3: tool}))
 
     def test_versioned_claude_requires_matching_macos_executable(self) -> None:
-        ref = PaneRef("%0", (), 0, "/dev/ttys003", 10, 80, 24, False, 0)
+        ref = PaneRef("%0", (), 0, "/dev/ttys003", 10, 80, 24, False)
         version = "2.1.354"
         binary = Path.home() / ".local/share/claude/versions" / version
         proc = Process(10, 1, 10, "ttys003", 10, "S", "200", version)
@@ -88,7 +88,7 @@ class ProcessTest(TestCase):
             path.assert_not_called()
 
     def test_macos_framework_python_scripts(self) -> None:
-        ref = PaneRef("%0", (), 0, "/dev/ttys003", 10, 80, 24, False, 0)
+        ref = PaneRef("%0", (), 0, "/dev/ttys003", 10, 80, 24, False)
         prefix = str(os.getuid()).encode() + b" 10 1 10 10 ttys003 S+ Mon Dec 21 21:00:00 2026 Python "
         exe = b"/Library/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Contents/MacOS/Python "
         with patch.object(sys, "platform", "darwin"), patch("monitor.process.subprocess.run") as ps:
@@ -105,7 +105,7 @@ class ProcessTest(TestCase):
 
     def test_candidates_keep_ancestors_on_the_same_tty(self) -> None:
         tty = "null" if sys.platform == "darwin" else str(os.stat("/dev/null").st_rdev)
-        ref = PaneRef("%0", (), 0, "/dev/null", 1, 80, 24, False, 0)
+        ref = PaneRef("%0", (), 0, "/dev/null", 1, 80, 24, False)
         processes = {
             1: Process(1, 0, 1, tty, 3, "S", "100", "bash"),
             2: Process(2, 1, 2, tty, 3, "S", "200", "codex", Kind.CODEX),

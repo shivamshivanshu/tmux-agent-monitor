@@ -14,9 +14,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from monitor import codec, inventory, scan, schedule, wezterm
-from monitor.model import Kind, PaneRef, PaneState, Phase, Row
+from monitor.model import Event, Kind, PaneRef, PaneState, Phase, Row
 from monitor.tmux import Server, TmuxError
-from tests.support import WAIT, Terminal, TmuxTest, eventually
+from tests.support import Terminal, TmuxTest, eventually
 
 SERVER_ID = "0123456789abcdef01234567"
 
@@ -26,7 +26,7 @@ def decode(frame: bytes) -> dict:
 
 
 def row(number: int, phase: Phase, since: float = 99, rule: str = "approval", unread: bool = False) -> Row:
-    ref = PaneRef(f"%{number}", (), 0, "/dev/secret", 12345, 100, 35, False, 1, label="secret")
+    ref = PaneRef(f"%{number}", (), 0, "/dev/secret", 12345, 100, 35, False, label="secret")
     state = PaneState("f" * 32, Kind.CODEX, phase, unread, since, "secret", rule, session="d" * 32)
     return Row(ref, state)
 
@@ -145,7 +145,8 @@ class PublisherTest(TmuxTest):
 
     def test_partial_stale_prefix_and_recovery(self) -> None:
         self.s.run("split-window", "-d", "sleep 600")
-        self.s.agent("codex", WAIT)
+        self.s.agent("codex", "fixture")
+        self.s.enqueue(Event.REQUEST)
         self.assertEqual(self.scan(0).deferred, 1)
         self.assertEqual(self.opt("summary"), "summary queued")
         self.assertEqual(read(self.client), [])
@@ -163,12 +164,18 @@ class PublisherTest(TmuxTest):
         self.assertEqual(read(self.client), [])
         self.scan()
         frames, = read_during(self.fire, self.client)
+        recovered, = frames
+        self.assertEqual(recovered["rows"][0]["phase"], "idle")
+        self.s.enqueue(Event.REQUEST)
+        self.scan()
+        frames, = read_during(self.fire, self.client)
         detail, = frames
         self.assertEqual(detail["rows"][0]["phase"], "waiting")
 
     def test_interrupted_batch_and_bad_records(self) -> None:
         self.scan()
-        self.s.agent("codex", WAIT)
+        self.s.agent("codex", "fixture")
+        self.s.enqueue(Event.REQUEST)
         with patch.object(Server, "publish", side_effect=InterruptedError), self.assertRaises(InterruptedError):
             self.scan()
         self.assertEqual(self.s.run("show", "-pqv", "@am_mark"), "W")
@@ -432,11 +439,12 @@ class PublisherTest(TmuxTest):
 
     def test_installed_cli_hidden_wait_navigation_reload_disable(self) -> None:
         self.s.run("new-window", "-d", "sleep 600")
-        self.s.agent("codex", WAIT, "%1")
+        self.s.agent("codex", "fixture", "%1")
         other = self.s.attach()
         self.s.cli("install")
         self.s.wait_for_bootstrap()
-        self.assertEqual(self.s.run("show", "-pqv", "-t", "%1", "@am_mark"), "W")
+        self.s.enqueue(Event.REQUEST, "%1", wake=True)
+        eventually(lambda: self.s.run("show", "-pqv", "-t", "%1", "@am_mark") == "W")
         self.assertEqual(read(self.client) + read(other), [])
 
         def subscribe(mode: str, client: Terminal) -> None:

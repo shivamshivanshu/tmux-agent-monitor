@@ -3,9 +3,10 @@
 Benchmark cases compare unloaded and loaded intervals on the same scratch server.
 The default includes interactive popup trials. Use `--scan-only` to isolate scans.
 Linux core-seconds include tmux, live monitor jobs and reaped children. The timing samples are
-median/p95 seconds. UI examples are synthetic, informed by Claude 2.1.353 and
-Codex 0.179.0 strings. Verify real prompt shapes on each host before relying
-on the queue. There is no remote integration.
+median/p95 seconds. The current benchmark queues synthetic
+hook events in the pane inbox and times the wakeup through publication.
+It excludes the agent hook launcher and uses independent noisy pane output.
+The historical measurements below predate hook-only state tracking.
 
 ## Session sidebar release
 

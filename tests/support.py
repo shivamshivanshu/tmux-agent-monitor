@@ -15,6 +15,10 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 
+from monitor import codec, inventory, process, report, schedule
+from monitor.model import Event, Hint, Identity, WaitReason
+from monitor.tmux import Server
+
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "bin/agent-monitor"
 
@@ -156,6 +160,27 @@ class Scratch:
         self.capture_until(target, screen.splitlines()[0])
         return frame
 
+    def enqueue(self, event: Event, pane: str = "%0", *, turn: str = "1", wake: bool = False) -> str:
+        server = Server.connect(self.socket)
+        with server.writer(inbox=True):
+            ref = inventory.read_pane(server, pane)
+            assert ref and server.epoch
+            owner = process.identify(ref, process.snapshot([ref]))
+            assert isinstance(owner, Identity), owner
+            prior = codec.decode(ref.record)
+            inbox = report.pending(ref.inbox, server.epoch, owner, prior)
+            reason = WaitReason.PERMISSION if event == Event.NOTIFY else None
+            new = Hint(server.epoch, owner.fingerprint, owner.kind, time.monotonic_ns(), event,
+                       codec.digest_id("session"), codec.digest_id(turn), reason=reason)
+            hint = report.merge(prior, inbox, new)
+            assert hint, (prior, inbox, new)
+            token = codec.encode_hint(hint)
+            commands = [f"set -pt {pane} @am_inbox {token}"]
+            if wake:
+                commands.append(schedule.dispatch(server))
+            server.call(*server.pane_write(ref, commands))
+            return token
+
     def close(self) -> None:
         self.close_clients()
         subprocess.run([*self.cmd, "kill-server"], env=self.env, stderr=subprocess.DEVNULL,
@@ -168,9 +193,3 @@ class TmuxTest(unittest.TestCase):
         self.s = Scratch()
         self.addCleanup(self.s.close)
         self.s.start()
-
-IDLE = "› Ask anything\n? for shortcuts"
-WORK = "• Working (1s • esc to interrupt)\n" + IDLE
-WAIT = ("Would you like to run the following command?\n› 1. Yes, proceed (y)\n"
-        "  2. No (esc)\nPress enter to confirm or esc to cancel")
-CLAUDE = "Do you want to proceed?\n❯ 1. Yes\n  2. No\nEsc to cancel"

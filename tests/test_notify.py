@@ -9,10 +9,12 @@ import subprocess
 import termios
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event as Gate
 from unittest.mock import patch
 
-from monitor import alerts, notify
-from monitor.model import AlertAction
+from monitor import alerts, codec, inventory, notify, process, report
+from monitor.model import AlertAction, Event
 from monitor.notify import MAX_INPUT, parse
 from monitor.tmux import Server, TmuxError
 from tests.support import ROOT, Scratch
@@ -40,7 +42,7 @@ class HookTest(unittest.TestCase):
 import json
 from pathlib import Path
 
-def submit(agent, event, session, turn, reason, *, top_level):
+def submit(agent, event, session, turn, reason, *, top_level, revision):
     with (Path.home() / 'calls').open('a') as out:
         print(json.dumps([agent, event, session, turn, reason]), file=out)
     raise RuntimeError('simulate a failed report')
@@ -69,8 +71,11 @@ def submit(agent, event, session, turn, reason, *, top_level):
         self.output["TMUX_AGENT_MONITOR_DIR"] = str(self.root)
         for agent, request, osc in (("claude", ASK, CLAUDE_OSC), ("codex", PERMISSION, CODEX_OSC)):
             hooks = self.registrations(agent)
-            self.assertEqual(set(hooks), {"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd",
-                                          request["hook_event_name"]})
+            expected = {"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd",
+                        request["hook_event_name"]}
+            if agent == "codex":
+                expected.add("Interrupt")
+            self.assertEqual(set(hooks), expected)
             for event, groups in hooks.items():
                 with self.subTest(agent=agent, event=event):
                     group, = groups
@@ -116,6 +121,8 @@ def submit(agent, event, session, turn, reason, *, top_level):
         self.assertIn("Notification", self.calls.read_text())
         nested = parse(["busy"], b'{"hook_event_name":"UserPromptSubmit","agent_id":"child"}')
         self.assertFalse(nested.top_level)
+        self.assertFalse(parse([], json.dumps(dict(ASK, agent_type="worker")).encode()).top_level)
+        self.assertFalse(parse(["--agent", "codex"], json.dumps(dict(PERMISSION, subagent_id="a")).encode()).top_level)
 
     def test_legacy_request_toasts_without_reporting(self) -> None:
         stdout = self.invoke(["python3", str(self.entry)], {"message": "Approve?"}, self.output)
@@ -197,6 +204,64 @@ def submit(agent, event, session, turn, reason, *, top_level):
             submit.assert_called_once()
         alerts.configure(Server.connect(self.s.socket), AlertAction.RESTORE_HOOKS, None, False)
         self.assertFalse(self.s.run("show", "-sqv", notify.ALERT_OWNER))
+
+    def test_alert_readers_overlap_and_restore_waits_for_both(self) -> None:
+        self.s.start()
+        env = self.tmux_env(self.output)
+        entered = [Gate(), Gate()]
+        release = [Gate(), Gate()]
+
+        def submit(agent, event, session, *args, **kwargs) -> None:
+            index = int(session)
+            entered[index].set()
+            self.assertTrue(release[index].wait(5))
+
+        with patch.dict(os.environ, env), patch("sys.argv", ["hook"]), patch("sys.stdin") as stdin, \
+                patch.object(notify, "emit") as emit, patch.object(report, "submit", submit), \
+                ThreadPoolExecutor(max_workers=2) as workers:
+            stdin.buffer.read.side_effect = [json.dumps(dict(ASK, session_id=str(i), message=str(i))).encode()
+                                             for i in range(2)]
+            tasks = []
+            try:
+                for gate in entered:
+                    tasks.append(workers.submit(notify.main))
+                    self.assertTrue(gate.wait(3))
+                self.assertEqual([call.args[0] for call in emit.call_args_list],
+                                 [f"\x1b]9;Claude [project]: {i}\a" for i in range(2)])
+                for task, gate in zip(tasks, release, strict=True):
+                    server = Server.connect(deadline=time.monotonic() + 0.2)
+                    with self.assertRaisesRegex(TmuxError, "report timeout"):
+                        alerts.configure(server, AlertAction.RESTORE_HOOKS, None, False)
+                    gate.set()
+                    task.result(timeout=1)
+            finally:
+                for gate in release:
+                    gate.set()
+        alerts.configure(Server.connect(self.s.socket), AlertAction.RESTORE_HOOKS, None, False)
+
+    def test_progress_during_alert_handoff_fences_older_request(self) -> None:
+        self.s.start()
+        self.s.agent("codex", "fixture")
+        self.s.run("set", "-s", "@am_epoch", "a" * 24, ";", "set", "-s", "@am_queued", "1")
+        env = self.tmux_env(self.output)
+        server = Server.connect(self.s.socket)
+        ref = inventory.read_pane(server, "%0")
+        owner = process.identify(ref, process.snapshot([ref]))
+        lock = Server.alert_lock
+
+        def progress(current, **kwargs):
+            time.sleep(report.CONNECT_BUDGET)
+            self.s.enqueue(Event.TOOL)
+            return lock(current, **kwargs)
+
+        with patch.dict(os.environ, env), patch("sys.argv", ["hook", "--agent", "codex"]), \
+                patch("sys.stdin") as stdin, patch.object(notify, "emit"), patch.object(Server, "alert_lock", progress), \
+                patch.object(process, "reporter", return_value=owner) as reporter:
+            stdin.buffer = io.BytesIO(json.dumps(dict(PERMISSION, session_id="session", turn_id="1")).encode())
+            notify.main()
+            reporter.assert_called()
+        hint = codec.decode_hint(inventory.read_pane(server, "%0").inbox)
+        self.assertEqual(hint.event, Event.TOOL)
 
     def test_silent_reporting_after_handoff(self) -> None:
         self.s.start()

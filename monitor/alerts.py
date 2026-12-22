@@ -2,12 +2,12 @@
 
 import re
 import time
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import replace
 from typing import NamedTuple
 
-from . import navigate, process, reduce, scan, wezterm
-from .model import AlertAction, Evidence, Identity, Phase, Row, WaitReason
+from . import navigate, process, wezterm
+from .model import AlertAction, Identity, Phase, Row, WaitReason
 from .notify import ALERT_OWNER
 from .tmux import Server, TmuxError
 
@@ -15,6 +15,7 @@ WATCH = "@am_alerts"
 BASELINE = "baseline"
 MAX_BYTES = 32000
 EXPIRY_MS = 30000
+GRACE_MS = 1000
 ACTIONABLE = (WaitReason.PERMISSION, WaitReason.APPROVAL, WaitReason.QUESTION)
 
 
@@ -22,6 +23,9 @@ class AlertState(NamedTuple):
     notice: str
     reason: str = "-"
     started_ms: int = 0
+
+    def due(self, now: int) -> bool:
+        return self.started_ms > 0 and now - self.started_ms >= GRACE_MS
 
 
 type Watch = dict[str, AlertState]
@@ -116,7 +120,7 @@ def advance(prior: Watch | None, rows: list[Row], server_id: str, now: int) -> t
     for row in rows:
         state = row.state
         key = wezterm.digest(row.key)
-        if state.uncertain is not None or state.phase in (Phase.UNKNOWN, Phase.SUSPENDED):
+        if state.phase in (Phase.UNKNOWN, Phase.SUSPENDED):
             watch[key] = BLOCKED
             continue
         if state.phase != Phase.WAITING:
@@ -124,12 +128,12 @@ def advance(prior: Watch | None, rows: list[Row], server_id: str, now: int) -> t
         notice = wezterm.notice_id(server_id, row)
         old = prior.get(key) if prior is not None else AlertState(notice)
         if old and (old.notice == "-" or (old.notice == notice and old.reason == "-")):
-            watch[key] = AlertState(old.notice)
-        elif state.needs_followup or row.ref.inbox or state.source != "screen" or state.rule not in ACTIONABLE:
+            watch[key] = AlertState(notice)
+        elif state.source != "hook" or state.rule not in ACTIONABLE:
             watch[key] = AlertState(notice, "pending")
-        elif not old or old.notice != notice or old.reason != state.rule or not old.started_ms:
+        elif not old or old.notice != notice or not old.started_ms:
             watch[key] = AlertState(notice, state.rule, now)
-        elif now - old.started_ms < reduce.REDRAW_SECONDS * 1000:
+        elif row.ref.inbox or not old.due(now):
             watch[key] = old
         else:
             watch[key] = AlertState(notice)
@@ -150,13 +154,8 @@ def confirm(server: Server, due: list[Row]) -> list[Row]:
         if not ref or ref.inbox or ref.record != row.ref.record or ref.root != row.ref.root:
             continue
         owner = process.identify(ref, owners[ref.root])
-        if not isinstance(owner, Identity) or owner.fingerprint != row.state.fingerprint:
-            continue
-        try:
-            evidence = scan.observe(server, ref, owner)
-        except TmuxError, OSError:
-            continue
-        if evidence == Evidence(Phase.WAITING, row.state.rule):
+        if (isinstance(owner, Identity) and not owner.stopped
+                and (owner.kind, owner.fingerprint) == (row.state.kind, row.state.fingerprint)):
             confirmed.append(row)
     return confirmed
 
@@ -188,19 +187,20 @@ def poll(server: Server, *, full: bool) -> bool:
                 server.publish(f"set -s {WATCH} {BASELINE}")
             if not full:
                 return False
-        rows = wezterm.snapshot(server)
-        if rows is None:
-            if full and prior is None:
-                server.publish(f"set -s {WATCH} continuing")
-            return False
-        watch, due = advance(prior, rows, feed.server_id, now)
-        token = watch_token(feed.server_id, now, watch)
-        if len(token) > MAX_BYTES:
-            server.publish(f"set -s {WATCH} {BASELINE}")
-            return False
-        server.publish(f"set -s {WATCH} '{token}'")
-        if due and server.call("show", "-sqv", WATCH) == token:
-            with server.writer(inbox=True):
+        can_send = prior is not None and any(item.due(now) for item in prior.values())
+        with server.writer(inbox=True) if can_send else nullcontext():
+            rows = wezterm.snapshot(server)
+            if rows is None:
+                if full and prior is None:
+                    server.publish(f"set -s {WATCH} continuing")
+                return False
+            watch, due = advance(prior, rows, feed.server_id, now)
+            token = watch_token(feed.server_id, now, watch)
+            if len(token) > MAX_BYTES:
+                server.publish(f"set -s {WATCH} {BASELINE}")
+                return False
+            server.publish(f"set -s {WATCH} '{token}'")
+            if due and server.call("show", "-sqv", WATCH) == token:
                 confirmed = confirm(server, due)
                 if confirmed and server.call("show", "-sqv", ALERT_OWNER) == "monitor":
                     wezterm.deliver(server, feed, target, toast(confirmed))

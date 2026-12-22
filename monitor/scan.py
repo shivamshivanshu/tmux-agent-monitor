@@ -2,35 +2,18 @@ import os
 import time
 from dataclasses import dataclass, replace
 
-from . import codec, inventory, process, reduce, report, rules
-from .model import Absent, Evidence, Identity, PaneRef, PaneState, Phase, Unknown
+from . import codec, inventory, process, reduce, report
+from .model import Absent, Event, Identity, PaneRef, PaneState, Unknown
 from .tmux import Server, TmuxError
 
 BUDGET = 0.75
 
 
-@dataclass(frozen=True, slots=True)
-class Observation:
-    epoch: str
-    pane: str
-    root: int
-    owner: Identity
-    width: int
-    height: int
-    record: str
-
-
-type GenerationCache = dict[Observation, int]
-
-
 @dataclass
 class ScanStats:
     candidates: int = 0
-    captures: int = 0
     stale: int = 0
-    failures: int = 0
     deferred: int = 0
-    pending: bool = False
 
 
 def visible(server: Server, refs: list[PaneRef], clients: list[inventory.Client]) -> set[str]:
@@ -54,53 +37,9 @@ def visible(server: Server, refs: list[PaneRef], clients: list[inventory.Client]
     return viewed
 
 
-def observe(server: Server, ref: PaneRef, identity: Identity | Unknown | Absent) -> Evidence:
-    if not isinstance(identity, Identity):
-        return Evidence(Phase.UNKNOWN, "unavailable", "process")
-    if identity.stopped:
-        return reduce.STOPPED
-    return rules.classify(identity, server.viewport(ref))
-
-
-def sample(server: Server, ref: PaneRef, owner: Identity | Unknown | Absent, prior: PaneState | None,
-           viewed: bool, full: bool, stats: ScanStats, wall: float,
-           previous: GenerationCache | None, confirmed: GenerationCache) -> PaneState | None:
-    key = None
-    if isinstance(owner, Identity) and not owner.stopped:
-        stats.candidates += 1
-        if (not full and not ref.inbox and prior and owner.fingerprint == prior.fingerprint
-                and prior.phase not in (Phase.SUSPENDED, Phase.UNKNOWN)
-                and ref.generation is not None
-                and (prior.width, prior.height) == (ref.width, ref.height)
-                and not prior.needs_followup):
-            if prior.generation == ref.generation:
-                return replace(prior, unread=False) if prior.unread and viewed else prior
-            if previous is not None and prior.generation is not None:
-                key = Observation(server.epoch, ref.pane, ref.root, owner, ref.width, ref.height, ref.record)
-                if previous.get(key) == ref.generation:
-                    if prior.unread and viewed:
-                        return replace(prior, generation=ref.generation, unread=False)
-                    confirmed[key] = ref.generation
-                    return prior
-        stats.captures += 1
-    try:
-        evidence = observe(server, ref, owner)
-    except TmuxError:
-        stats.failures += 1
-        evidence = Evidence(Phase.UNKNOWN, "capture-unavailable")
-    now = time.monotonic()
-    hint = (report.pending(ref.inbox, server.epoch, owner, prior, now)
-            if ref.inbox and isinstance(owner, Identity) else None)
-    state = reduce.step(prior, owner, evidence, now, viewed, wall, hint)
-    if not state:
-        return None
-    if key and prior and ref.generation is not None and codec.encode(state) == ref.record:
-        confirmed[key] = ref.generation
-        return prior
-    return replace(state, generation=ref.generation, width=ref.width, height=ref.height)
-
-
-def updates(ref: PaneRef, prior: PaneState | None, state: PaneState | None, ignored: bool) -> list[str]:
+def updates(ref: PaneRef, prior: PaneState | None, state: PaneState | None,
+            owner: Identity | Unknown | Absent, inbox: str) -> list[str]:
+    ignored = isinstance(owner, Absent)
     if state is None:
         token = ""
     else:
@@ -108,26 +47,19 @@ def updates(ref: PaneRef, prior: PaneState | None, state: PaneState | None, igno
     mark = state.mark if state else ""
     changes = []
     for name, before, after in (("record", ref.record, token), ("mark", ref.mark, mark),
+                                ("inbox", ref.inbox, inbox),
                                 ("ignore", "1" if ref.ignored else "", "1" if ignored else "")):
         if before != after:
             if after:
                 changes.append(f"set -p -t {ref.pane} @am_{name} {after}")
             else:
                 changes.append(f"set -pu -t {ref.pane} @am_{name}")
-    if ref.inbox:
-        changes.append(f"set -pu -t {ref.pane} @am_inbox")
-    if ref.label and (not state or not ref.label.startswith(state.label_prefix)):
+    if ref.label and not isinstance(owner, Unknown) and (not state or not ref.label.startswith(state.label_prefix)):
         changes.append(f"set -pu -t {ref.pane} @am_label")
     return changes
 
 
-def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary: set[str] | None = None,
-              cache: GenerationCache | None = None) -> ScanStats:
-    # Retain only observations confirmed by this pass under the epoch's writer lock.
-    previous = cache.copy() if cache is not None and trigger == "event" else None
-    if cache is not None:
-        cache.clear()
-    confirmed: GenerationCache = {}
+def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary: set[str] | None = None) -> ScanStats:
     start = time.monotonic()
     wall = time.time()
     stats = ScanStats()
@@ -141,29 +73,40 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
     if cursor:
         remaining = set(cursor.split(","))
         refs = [r for r in refs if r.inbox or r.pane in remaining]
-        stats.pending = any(state and state.needs_followup
-                            for pane, state in prior.items() if pane not in remaining)
-    else:
-        refs.sort(key=lambda r: not ((state := prior[r.pane]) and state.ready is not None))
     refs.sort(key=lambda r: not r.inbox)
     full_scan = trigger in ("manual", "periodic", "bootstrap")
-    needs_view = any(state and (state.unread or state.armed) for state in prior.values())
+    needs_view = any(state and state.unread for state in prior.values())
     owners = process.candidates_by_root(refs)
     viewed = visible(server, refs, clients) if needs_view or any(r.inbox for r in refs) else set()
     changes = []
     next_cursor = ""
+    scanned = False
     for index, ref in enumerate(refs):
-        if index and time.monotonic() - start >= budget:
+        owner = process.identify(ref, owners[ref.root])
+        blocked = isinstance(owner, Unknown) or isinstance(owner, Identity) and owner.stopped
+        # A retained inbox cannot take the first slot on every continuation.
+        if cursor and ref.pane not in remaining and blocked:
+            continue
+        if scanned and time.monotonic() - start >= budget:
             next_cursor = ",".join(r.pane for r in refs[index:])
             stats.deferred = len(refs) - index
             break
-        owner = process.identify(ref, owners[ref.root])
-        state = sample(server, ref, owner, prior[ref.pane], ref.pane in viewed,
-                       full_scan or bool(cursor), stats, wall, previous, confirmed)
-        stats.pending |= bool(state and state.needs_followup)
-        commands = updates(ref, prior[ref.pane], state, isinstance(owner, Absent))
+        scanned = True
+        if isinstance(owner, Identity) and not owner.stopped:
+            stats.candidates += 1
+        previous = prior[ref.pane]
+        hint = (report.pending(ref.inbox, server.epoch, owner, previous)
+                if ref.inbox and not isinstance(owner, Absent) else None)
+        focused = ref.pane in viewed
+        state = reduce.step(previous, owner, focused, wall, hint)
+        inbox = ""
+        if blocked and hint:
+            inbox = ref.inbox
+            if focused and hint.event == Event.STOP and not hint.acknowledged:
+                inbox = codec.encode_hint(replace(hint, acknowledged=True))
+        commands = updates(ref, previous, state, owner, inbox)
         if commands:
-            changes.append((ref, owner, commands))
+            changes.append((ref, owner, commands, inbox))
 
     if changes:
         # Submissions share only this final compare-and-consume section.
@@ -171,19 +114,22 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
             fresh = {r.pane: r for r in inventory.read(server, verify=True)}
             snapshot = process.candidates_by_root([fresh[r.pane] for r, *_ in changes if r.pane in fresh])
             batch = []
-            for ref, owner, commands in changes:
+            cleared = set()
+            for ref, owner, commands, inbox in changes:
                 current = fresh.get(ref.pane)
                 if (not current or current.root != ref.root or current.inbox != ref.inbox
                         or process.identify(current, snapshot[current.root]) != owner):
                     stats.stale += 1
                     continue
+                if ref.inbox and not inbox:
+                    cleared.add(ref.pane)
                 batch.extend([*server.pane_write(ref, commands), ";"])
             # Invalidate the prior snapshot before the first pane mutation, even if interrupted.
             if prior_clean == "1":
                 batch[:0] = ["if-shell", "-F", server.guard, "set -s @am_scan_clean 0", ";"]
                 prior_clean = "0"
             # if-shell can succeed without running its guarded writes.
-            status = ("list-panes", "-a", "-F", "#{?#{@am_inbox},1,0}")
+            status = ("list-panes", "-a", "-F", "#{?#{@am_inbox},#{pane_id},}")
             commit: tuple[str, ...] = ()
             if clean and not stats.stale and not full_scan and cursor == next_cursor:
                 commit = (";", "if-shell", "-F", server.guard, "set -s @am_scan_clean 1")
@@ -194,7 +140,7 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
                 prior_clean = None
                 stats.stale += 1
                 published = server.call(*status)
-        stats.pending |= "1" in published.splitlines()
+        stats.stale += len(cleared.intersection(published.splitlines()))
 
     metadata = []
     if cursor != next_cursor:
@@ -205,6 +151,4 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
     if prior_clean != settled:
         metadata.append(f"set -s @am_scan_clean {settled}")
     server.publish(*metadata)
-    if cache is not None and not (stats.failures or stats.stale):
-        cache.update(confirmed)
     return stats

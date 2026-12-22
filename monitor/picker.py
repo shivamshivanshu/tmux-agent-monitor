@@ -12,12 +12,6 @@ from .saved_chats import SavedChats
 from .tmux import Server, TmuxError
 
 UNKNOWN = {
-    "overflow": "Screen too large",
-    "incomplete": "Screen empty or incomplete",
-    "viewer": "Viewing help or history",
-    "partial-choice": "Incomplete dialog",
-    "partial-prompt": "Incomplete prompt",
-    "capture-unavailable": "Cannot read pane",
     "unverified": "Cannot verify process",
     "unavailable": "Process unavailable",
 }
@@ -95,7 +89,7 @@ class Item:
         if state.phase == Phase.WAITING:
             return WAIT.get(state.rule, "Waiting for input")
         if state.phase == Phase.UNKNOWN:
-            return UNKNOWN.get(state.rule, "Unrecognized screen")
+            return UNKNOWN.get(state.rule, "Process unavailable")
         return ""
 
     @property
@@ -121,7 +115,7 @@ class Item:
 
 def preview(server: Server, row: Row) -> str:
     ref = navigate.live_ref(server, row)
-    text = server.viewport(ref, preview=True).text
+    text = server.preview(ref)
     navigate.live_ref(server, row)
     return "\n".join(labels.clip(line, ref.width) for line in text.splitlines())
 

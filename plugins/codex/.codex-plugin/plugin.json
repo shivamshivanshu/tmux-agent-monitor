@@ -1,5 +1,5 @@
 {
   "name": "monitor-hooks",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Report agent activity to tmux-agent-monitor and show an OSC 9 toast for input requests."
 }

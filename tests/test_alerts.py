@@ -2,11 +2,11 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from monitor import alerts, reduce, report, scan, schedule, wezterm
-from monitor.model import Event, Evidence, Hint, Identity, Phase, Row
+from monitor import alerts, process, scan, schedule, wezterm
+from monitor.model import Event, Phase, Row, Unknown
 from monitor.notify import ALERT_OWNER
 from monitor.tmux import Server, TmuxError
-from tests.support import WAIT, WORK, TmuxTest
+from tests.support import TmuxTest
 from tests.test_wezterm_publisher import SERVER_ID, row
 
 OSC = b"\x1b]9;"
@@ -14,37 +14,19 @@ OSC = b"\x1b]9;"
 
 def prompt(number: int = 1, **changes) -> Row:
     item = row(number, Phase.WAITING)
-    return replace(item, state=replace(item.state, source="screen", **changes))
+    return replace(item, state=replace(item.state, source="hook", **changes))
 
 
 class PolicyTest(unittest.TestCase):
-    def test_tool_enriches_a_delivered_wait_until_a_new_prompt(self) -> None:
-        ask = prompt(session="")
-        state = ask.state
-        owner = Identity(state.kind, state.fingerprint, 1, 1, "native")
-        wait = Evidence(Phase.WAITING, "question")
+    def test_continuous_wait_keeps_deadline_across_inbox_and_reason_change(self) -> None:
+        ask = prompt()
         pending, _ = alerts.advance({}, [ask], SERVER_ID, 1000)
-        sent, due = alerts.advance(pending, [ask], SERVER_ID, 2000)
-        self.assertEqual(due, [ask])
-        notice = wezterm.notice_id(SERVER_ID, ask)
-
-        tool = Hint("epoch", owner.fingerprint, owner.kind, 3_000_000_000, Event.TOOL, "s", "t")
-        enriched = reduce.step(state, owner, wait, 3, False, 103, report.merge(state, None, tool))
-        self.assertEqual((enriched.revision, enriched.session, enriched.turn), (tool.revision, "s", "t"))
-        self.assertEqual(enriched.since, state.since)
-        current = replace(ask, state=enriched)
-        self.assertEqual(wezterm.notice_id(SERVER_ID, current), notice)
-        for now in (3000, 4000):
-            self.assertEqual(alerts.advance(sent, [current], SERVER_ID, now), (sent, []))
-
-        new = replace(tool, revision=4_000_000_000, event=Event.PROMPT, turn="")
-        opened = report.merge(enriched, None, new)
-        merged = report.merge(enriched, opened, replace(tool, revision=5_000_000_000))
-        self.assertTrue(merged.opened)
-        self.assertEqual((merged.session, merged.turn), (enriched.session, enriched.turn))
-        for hint in (merged, replace(merged, opened=False, session="new"), replace(merged, opened=False, turn="new")):
-            fresh = reduce.step(enriched, owner, wait, 5, False, 105, hint)
-            self.assertNotEqual(wezterm.notice_id(SERVER_ID, replace(ask, state=fresh)), notice)
+        repeat = replace(ask, ref=replace(ask.ref, inbox="duplicate"))
+        self.assertEqual(alerts.advance(pending, [repeat], SERVER_ID, 2000), (pending, []))
+        question = prompt(rule="question")
+        sent, due = alerts.advance(pending, [question], SERVER_ID, 2001)
+        self.assertEqual(due, [question])
+        self.assertEqual(alerts.advance(sent, [ask], SERVER_ID, 4000), (sent, []))
 
     def test_episodes_and_coalescing(self) -> None:
         asks = [prompt(), prompt(2, rule="question")]
@@ -71,16 +53,17 @@ class PolicyTest(unittest.TestCase):
         watch, _ = alerts.advance({}, [prompt(rule="generic")], SERVER_ID, 1000)
         pending, due = alerts.advance(watch, [prompt()], SERVER_ID, 3000)
         self.assertFalse(due)
-        question = [prompt(rule="question")]
-        changed, due = alerts.advance(pending, question, SERVER_ID, 4000)
-        self.assertFalse(due)
-        self.assertEqual(alerts.advance(changed, question, SERVER_ID, 5000)[1], question)
-        for uncertain in (prompt(uncertain=4), row(1, Phase.UNKNOWN), row(1, Phase.SUSPENDED)):
-            watch, due = alerts.advance(changed, [uncertain], SERVER_ID, 5000)
+        self.assertEqual(alerts.advance(pending, [prompt()], SERVER_ID, 4000)[1], [prompt()])
+        for blocked in (row(1, Phase.UNKNOWN), row(1, Phase.SUSPENDED)):
+            watch, due = alerts.advance(pending, [blocked], SERVER_ID, 4000)
             self.assertFalse(due)
-            for now in (6000, 9000):
-                watch, due = alerts.advance(watch, question, SERVER_ID, now)
+            for now in (5000, 9000):
+                watch, due = alerts.advance(watch, [prompt()], SERVER_ID, now)
                 self.assertFalse(due)
+            renewed = [prompt(since=100)]
+            watch, due = alerts.advance(watch, renewed, SERVER_ID, 10000)
+            self.assertFalse(due)
+            self.assertEqual(alerts.advance(watch, renewed, SERVER_ID, 11000)[1], renewed)
 
     def test_watch_token_compatibility(self) -> None:
         a, b, c, d = (letter * 24 for letter in "abcd")
@@ -106,7 +89,8 @@ class AlertTest(TmuxTest):
         self.server = Server.connect(self.s.socket)
         self.client = self.s.attach()
         self.s.run("new-window", "-d", "sleep 600")
-        self.frame = self.s.agent("codex", WAIT, "%1")
+        self.s.agent("codex", "fixture", "%1")
+        self.s.enqueue(Event.REQUEST, "%1")
         with self.server.writer():
             scan.reconcile(self.server, "manual")
         self.s.cli("wezterm", "summary", "--client", self.client.name)
@@ -117,17 +101,13 @@ class AlertTest(TmuxTest):
             schedule.fire(Server.connect(self.s.socket), "manual", "")
         return self.client.read()
 
-    def show(self, text: str) -> None:
-        self.frame.write_text(text)
-        self.s.capture_until("%1", text.splitlines()[0])
-
     def prepare(self) -> None:
         self.s.cli("alerts", "on", "--confirm-hooks", "--client", self.client.name)
         self.assertNotIn(OSC, self.fire(100))
         self.assertNotIn(OSC, self.fire(102))
-        self.show(WORK)
+        self.s.enqueue(Event.TOOL, "%1")
         self.assertNotIn(OSC, self.fire(103))
-        self.show(WAIT)
+        self.s.enqueue(Event.REQUEST, "%1")
         self.assertNotIn(OSC, self.fire(104))
 
     def test_hidden_prompt_and_single_destination(self) -> None:
@@ -152,51 +132,111 @@ class AlertTest(TmuxTest):
             self.s.run("set", "-s", "@am_scan_clean", "0")
             self.assertEqual(alerts.confirm(self.server, due), [])
 
-    def test_one_failed_final_capture_does_not_consume_other_alerts(self) -> None:
+    def test_unverified_owner_does_not_consume_other_alerts(self) -> None:
         self.prepare()
         self.s.run("new-window", "-d", "sleep 600")
-        self.s.agent("codex", WAIT, "%2")
+        self.s.agent("codex", "fixture", "%2")
+        self.s.enqueue(Event.REQUEST, "%2")
         self.assertNotIn(OSC, self.fire(104))
-        observe = scan.observe
+        identify = process.identify
 
-        def fail_first(server, ref, owner):
-            if ref.pane == "%1":
-                raise TmuxError("capture unavailable")
-            return observe(server, ref, owner)
+        def fail_first(ref, owners):
+            return Unknown("unavailable") if ref.pane == "%1" else identify(ref, owners)
 
-        with self.server.writer(), patch("time.time", return_value=105), patch.object(scan, "observe", fail_first):
+        with self.server.writer(), patch("time.time", return_value=105), patch.object(process, "identify", fail_first):
             alerts.poll(self.server, full=True)
         self.assertIn(OSC + b"Codex needs approval\a", self.client.read())
         self.assertNotIn(OSC, self.fire(106))
 
     def test_confirmation_stops_at_the_shared_deadline(self) -> None:
         self.s.run("new-window", "-d", "sleep 600")
-        self.s.agent("codex", WAIT, "%2")
+        self.s.agent("codex", "fixture", "%2")
+        self.s.enqueue(Event.REQUEST, "%2")
         self.fire(104)
         due = wezterm.snapshot(self.server)
         self.assertEqual(len(due), 2)
         server = replace(self.server, deadline=wezterm.BUDGET)
-        with patch("monitor.tmux.time") as clock, patch("monitor.tmux.bounded_read") as capture, \
-                patch.object(scan, "observe", wraps=scan.observe) as observe:
+        with patch("monitor.tmux.time") as clock, patch.object(process, "identify") as identify:
             clock.monotonic.return_value = 0
 
-            def expire(*args, **kwargs):
+            def expire(*args):
                 clock.monotonic.return_value = wezterm.BUDGET
-                raise TmuxError("capture timeout")
+                return Unknown("unavailable")
 
-            capture.side_effect = expire
+            identify.side_effect = expire
             with self.assertRaisesRegex(TmuxError, "report timeout"):
                 alerts.confirm(server, due)
-            observe.assert_called_once()
-            self.assertEqual(capture.call_args.kwargs["timeout"], wezterm.BUDGET)
+            identify.assert_called_once()
 
     def test_stale_commit_and_auto_approval(self) -> None:
         self.prepare()
-        self.show(WORK)
+        due = wezterm.snapshot(self.server)
+        self.s.enqueue(Event.TOOL, "%1")
         with self.server.writer(), patch("time.time", return_value=105):
-            self.assertFalse(alerts.poll(self.server, full=True))
+            self.assertEqual(alerts.confirm(self.server, due), [])
+            alerts.poll(self.server, full=True)
         self.assertNotIn(OSC, self.client.read())
         self.assertNotIn(OSC, self.fire(106))
+
+    def test_duplicate_at_delivery_keeps_original_grace_deadline(self) -> None:
+        self.prepare()
+        writer = Server.writer
+        submitted = False
+
+        def submit_before_lock(server: Server, *, inbox: bool = False):
+            nonlocal submitted
+            if inbox and not submitted:
+                submitted = True
+                self.s.enqueue(Event.REQUEST, "%1")
+            return writer(server, inbox=inbox)
+
+        with self.server.writer(), patch("time.time", return_value=105), patch.object(Server, "writer", submit_before_lock):
+            alerts.poll(self.server, full=True)
+        self.assertTrue(submitted)
+        self.assertNotIn(OSC, self.client.read())
+        self.assertEqual(self.fire(105).count(OSC), 1)
+        self.assertNotIn(OSC, self.fire(106))
+
+    def test_confirmation_requires_same_active_identity_and_record(self) -> None:
+        due = wezterm.snapshot(self.server)
+        item, = due
+        owner = process.identify(item.ref, process.snapshot([item.ref]))
+        for invalid in (replace(owner, stopped=True), replace(owner, fingerprint="f" * 32)):
+            with patch.object(process, "identify", return_value=invalid):
+                self.assertEqual(alerts.confirm(self.server, due), [])
+        self.s.enqueue(Event.REQUEST, "%1")
+        self.fire(100)
+        self.assertEqual(alerts.confirm(self.server, due), [])
+        new = wezterm.snapshot(self.server)
+        self.s.agent("codex", "replacement", "%1")
+        self.assertEqual(alerts.confirm(self.server, new), [])
+
+    def test_duplicates_and_coalesced_renewals_without_preview(self) -> None:
+        with patch.object(Server, "preview", side_effect=AssertionError):
+            self.prepare()
+            self.s.enqueue(Event.REQUEST, "%1")
+            self.assertIn(OSC, self.fire(105))
+            self.s.enqueue(Event.REQUEST, "%1")
+            self.assertNotIn(OSC, self.fire(106))
+            for now, event, turn in ((107, Event.TOOL, "1"), (110, Event.PROMPT, "2")):
+                self.s.enqueue(event, "%1", turn=turn)
+                self.s.enqueue(Event.REQUEST, "%1", turn=turn)
+                self.assertNotIn(OSC, self.fire(now))
+                self.assertEqual(self.fire(now + 1).count(OSC), 1)
+                self.assertNotIn(OSC, self.fire(now + 2))
+
+    def test_terminal_events_cancel_grace_and_only_stop_sets_unread(self) -> None:
+        self.prepare()
+        for now, event in enumerate((Event.STOP, Event.INTERRUPT, Event.END), 105):
+            if now > 105:
+                self.s.enqueue(Event.PROMPT, "%1", turn=str(now))
+                self.s.enqueue(Event.REQUEST, "%1", turn=str(now))
+                self.assertNotIn(OSC, self.fire(now - 1))
+            self.s.enqueue(event, "%1", turn="1" if now == 105 else str(now))
+            self.assertNotIn(OSC, self.fire(now))
+            current, = wezterm.snapshot(self.server)
+            self.assertEqual(current.state.phase, Phase.IDLE)
+            self.assertEqual(current.state.unread, event == Event.STOP)
 
     def test_partial_write_revokes_and_busy_never_retries(self) -> None:
         self.prepare()
@@ -211,9 +251,9 @@ class AlertTest(TmuxTest):
             self.fire(105)
             self.assertEqual(sum(call.args[-1].startswith(OSC) for call in send.call_args_list), 1)
         self.assertNotIn(OSC, self.fire(106))
-        self.show(WORK)
+        self.s.enqueue(Event.TOOL, "%1")
         self.fire(107)
-        self.show(WAIT)
+        self.s.enqueue(Event.REQUEST, "%1")
         self.fire(108)
         written = 1
         with patch.object(wezterm, "write_frame", side_effect=send_alert):

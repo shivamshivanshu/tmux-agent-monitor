@@ -4,7 +4,7 @@ import sys
 import time
 from dataclasses import asdict
 
-from .model import AlertAction, FeedMode
+from .model import Absent, AlertAction, Evidence, FeedMode, Phase
 from .tmux import Server, TmuxError
 
 
@@ -54,17 +54,21 @@ def arguments() -> argparse.Namespace:
 def report(server: Server, args: argparse.Namespace) -> None:
     from . import inventory
     if args.command == "explain":
-        from . import codec, process, scan
+        from . import codec, process, reduce
+        from .report import pending
         ref = next((r for r in inventory.read(server) if r.pane == args.pane), None)
         if not ref:
             raise TmuxError("pane missing")
         owner = process.identify(ref, process.snapshot([ref]))
-        fresh = scan.observe(server, ref, owner)
         prior = codec.decode(ref.record)
+        hint = pending(ref.inbox, server.epoch, owner, prior) if not isinstance(owner, Absent) else None
+        state = reduce.step(prior, owner, False, time.time(), hint)
+        fresh = (Evidence(state.phase, state.rule, state.source) if state
+                 else Evidence(Phase.UNKNOWN, "unavailable", "process"))
         result = dict(pane=ref.pane, evidence=getattr(owner, "provenance", None),
                       reason=getattr(owner, "reason", None), observation=asdict(fresh),
-                      held=bool(prior and prior.uncertain is not None),
-                      pending=bool(prior and prior.ready is not None),
+                      held=bool(state and state.held),
+                      pending=hint is not None,
                       previous=prior.phase if prior else None, since=prior.since if prior else None,
                       rule=prior.rule if prior else None, source=prior.source if prior else None,
                       age=max(0, int(time.time() - prior.since)) if prior else None)

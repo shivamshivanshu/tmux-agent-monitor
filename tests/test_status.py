@@ -1,7 +1,8 @@
 from monitor import install
 from monitor.install import LEGACY_STRIP, LEGACY_SUMMARY
+from monitor.model import Event
 from monitor.tmux import Server
-from tests.support import CLAUDE, WORK, TmuxTest, eventually
+from tests.support import TmuxTest, eventually
 
 WINDOW = "window-status-format"
 CURRENT = "window-status-current-format"
@@ -16,8 +17,8 @@ class StatusTest(TmuxTest):
 
     def test_panel_shows_both_agents_and_leaves_theme_intact(self) -> None:
         self.s.run("split-window", "-d", "sleep 600")
-        self.s.agent("claude", CLAUDE, "%1")
-        self.s.agent("codex", WORK)
+        self.s.agent("claude", "fixture", "%1")
+        self.s.agent("codex", "fixture")
         self.s.run("set", "-gw", CURRENT, "#[bg=#458588] #I:#W* ",
                    ";", "set", "-gw", WINDOW, "#I:#W" + CLAUDE_SUFFIX,
                    ";", "set", "-g", RIGHT, "#(true) %H:%M",
@@ -27,6 +28,8 @@ class StatusTest(TmuxTest):
         self.s.attach()
         for _ in range(2):
             self.s.cli("install")
+            self.s.enqueue(Event.NOTIFY, "%1")
+            self.s.enqueue(Event.PROMPT, wake=True)
             side = eventually(self.s.panel)
             rows = self.s.capture_until(side, "WAIT", "RUN").splitlines()
             self.assertEqual(len([row for row in rows if "WAIT" in row or "RUN" in row]), 2)

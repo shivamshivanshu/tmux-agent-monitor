@@ -8,7 +8,9 @@ import sys
 import time
 from pathlib import Path
 
-from .support import IDLE, ROOT, WAIT, WORK, Scratch, eventually
+from monitor.model import Event
+
+from .support import ROOT, Scratch, eventually
 
 
 def ticks(pid: int, panes: set[int]) -> int:
@@ -53,12 +55,13 @@ def measure(case: str, seconds: int, popup: bool) -> None:
                 s.run("new-window", "-dt", "$" + str(i // panes) + ":", "sleep 600")
             else:
                 s.run("new-session", "-ds", f"project{i}", "sleep 600")
-        frames = []
+        agents = []
         for n in range(count):
             pane = "%" + str((n % sessions) * panes + n // sessions)
             if n < (12 if case == "many" else 2):
                 (s.home / (pane + ".stream")).touch()
-            frames.append(s.agent("codex", WORK, pane))
+            s.agent("codex", "fixture", pane)
+            agents.append(pane)
         noise = s.home / "noise"
         noise.write_text("unrelated build")
         noise.with_suffix(".stream").touch()
@@ -74,6 +77,9 @@ def measure(case: str, seconds: int, popup: bool) -> None:
         s.run("set", "-g", "@agent-monitor-diagnostics", "on")
         s.cli("install")
         eventually(lambda: s.run("show", "-sqv", "@am_last_scan"))
+        for pane in agents:
+            s.enqueue(Event.PROMPT, pane)
+        s.cli("scan")
         time.sleep(2)
         samples: dict[str, list[float]] = {"W": [], "D": [], "popup": []}
         failures = 0
@@ -97,9 +103,12 @@ def measure(case: str, seconds: int, popup: bool) -> None:
                 time.sleep(6)
                 index += 1
                 continue
-            mark, text = (("W", WAIT), ("D", IDLE))[index % 2]
+            turn = str(index // 2 + 1)
+            mark, event = (("W", Event.REQUEST), ("D", Event.STOP))[index % 2]
+            if index and event == Event.REQUEST:
+                s.enqueue(Event.PROMPT, turn=turn)
             now = time.monotonic()
-            frames[0].write_text(text)
+            s.enqueue(event, turn=turn, wake=True)
             try:
                 eventually(lambda: s.run("display", "-pt", "%0", "#{@am_mark}") == mark, 5)
                 samples[mark].append(time.monotonic() - now)
@@ -116,7 +125,7 @@ def measure(case: str, seconds: int, popup: bool) -> None:
         for name, sample in samples.items():
             print(case, name, distribution(sample), flush=True)
         print(case, s.run("display", "-p", "launches=#{@am_launches} scans=#{@am_scans} "
-                          "captures=#{@am_captures} stale=#{@am_stale} failures=#{@am_failures} "
+                          "stale=#{@am_stale} "
                           "elapsed_ms=#{@am_elapsed_ms} deferred=#{@am_deferred}"), flush=True)
         s.cli("disable")
     finally:

@@ -2,9 +2,10 @@ import subprocess
 import sys
 
 from monitor import install, inventory, scan, schedule
+from monitor.model import Event
 from monitor.picker import Picker
 from monitor.tmux import Server, TmuxError
-from tests.support import IDLE, WAIT, WORK, TmuxTest, eventually
+from tests.support import TmuxTest, eventually
 
 
 class RecoveryTest(TmuxTest):
@@ -48,15 +49,17 @@ with Server.connect(sys.argv[1]).writer():
                               text=True, stdout=subprocess.PIPE) as worker:
             self.assertEqual(worker.stdout.readline().strip(), "locked")
             worker.kill()
-        self.s.agent("codex", WAIT)
+        self.s.agent("codex", "fixture")
+        self.s.enqueue(Event.REQUEST)
         self.s.cli("scan")
         self.assertEqual(self.s.run("display", "-p", "#{@am_mark}"), "W")
 
     def test_grouped_preview_keeps_alias_and_rejects_replacement(self) -> None:
         self.s.run("new", "-ds", "second", "sleep 600")
         self.s.run("link-window", "-s", "@0", "-t", "second:8")
-        self.s.agent("codex", WORK)
+        self.s.agent("codex", "fixture")
         self.s.cli("install")
+        self.s.enqueue(Event.PROMPT, wake=True)
         self.s.attach()
         server = Server.connect(self.s.socket)
         eventually(lambda: self.s.run("display", "-pt", "%0", "#{@am_mark}") == "R")
@@ -69,33 +72,34 @@ with Server.connect(sys.argv[1]).writer():
         picker.key("v")
         picker.refresh()
         self.assertEqual(picker.selected.alias.session, "$1")
-        self.s.agent("codex", IDLE)
+        self.s.agent("codex", "replacement")
         picker.refresh()
         self.assertIsNone(picker.selected)
         self.assertFalse(picker.frame)
         self.assertFalse(picker.key("\n"))
 
     def test_lost_follow_does_not_block_monitor(self) -> None:
-        frame = self.s.agent("codex", WORK)
+        self.s.agent("codex", "fixture")
         self.s.cli("install")
+        self.s.enqueue(Event.PROMPT, wake=True)
         eventually(lambda: self.s.run("display", "-p", "#{@am_mark}") == "R")
         eventually(lambda: not self.s.run("show", "-sqv", "@am_follow"))
         self.s.run("set", "-s", "@am_follow", "0_lost", ";", "set", "-s", "@am_due", "1")
-        frame.write_text(IDLE)
+        self.s.enqueue(Event.STOP, wake=True)
         eventually(lambda: self.s.run("display", "-p", "#{@am_mark}") == "D", 5)
 
-    def test_confirmation_outlives_deferred_sweep(self) -> None:
+    def test_unread_completion_outlives_deferred_sweep(self) -> None:
         self.s.run("split-window", "-d", "sleep 600")
-        frame = self.s.agent("codex", WORK)
+        self.s.agent("codex", "fixture")
         self.s.cli("install")
+        self.s.enqueue(Event.PROMPT, wake=True)
         eventually(lambda: self.s.run("display", "-pt", "%0", "#{@am_mark}") == "R")
         server = Server.connect(self.s.socket)
         with server.writer():
-            frame.write_text(IDLE)
-            eventually(lambda: self.s.run("capture-pane", "-pt", "%0").startswith(IDLE))
+            self.s.enqueue(Event.STOP)
             first = scan.reconcile(server, "event", budget=0)
             self.assertEqual(first.deferred, 1)
-            self.assertTrue(first.pending)
+            self.assertEqual(inventory.read_pane(server, "%0").mark, "D")
             last = scan.reconcile(server, "follow", budget=0)
             self.assertEqual(last.deferred, 0)
-            self.assertTrue(last.pending)
+            self.assertEqual(inventory.read_pane(server, "%0").mark, "D")

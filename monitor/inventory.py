@@ -6,7 +6,7 @@ from .model import Alias, PaneRef, Row
 from .tmux import Server, TmuxError
 
 FIELDS = ("session_id", "window_id", "window_index", "pane_id", "pane_index", "pane_tty",
-          "pane_pid", "pane_width", "pane_height", "pane_dead", "pane_output_generation",
+          "pane_pid", "pane_width", "pane_height", "pane_dead",
           "@am_record", "@am_mark", "@am_label", "pane_in_mode", "@am_ignore", "@am_inbox")
 
 
@@ -29,14 +29,14 @@ def parse_pane(line: str) -> PaneRef | None:
     parts = line.split("\t")
     if len(parts) != len(FIELDS):
         return None
-    sid, wid, index, pane, number, tty, pid, w, h, dead, gen, raw, mark, label, mode, ignore, inbox = parts
+    sid, wid, index, pane, number, tty, pid, w, h, dead, raw, mark, label, mode, ignore, inbox = parts
     if not re.fullmatch(r"\$\d+@\d+%\d+", sid + wid + pane):
         return None
     if not all(v.isdigit() for v in (index, number, pid, w, h, dead, mode)):
         return None
     alias = Alias(sid, wid, int(index))
     return PaneRef(pane, (alias,), int(number), tty, int(pid), int(w), int(h),
-                   dead == "1", int(gen) if gen.isdigit() else None, raw, mark, label,
+                   dead == "1", raw, mark, label,
                    mode == "1", ignore == "1", inbox if len(inbox) <= codec.MAX_TOKEN else "!")
 
 

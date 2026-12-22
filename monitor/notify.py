@@ -15,7 +15,8 @@ from .tmux import Server, TmuxError, inherited
 ALERT_OWNER = "@agent-monitor-alert-owner"
 MAX_INPUT = 1 << 20
 MAX_TOAST = 512
-STATES = {"capture": ("SessionStart",), "busy": (Event.PROMPT, Event.TOOL), "done": (Event.STOP,), "clear": (Event.END,)}
+STATES = {"capture": ("SessionStart",), "busy": (Event.PROMPT, Event.TOOL), "done": (Event.STOP,),
+          "interrupt": (Event.INTERRUPT,), "clear": (Event.END,)}
 
 
 @dataclass(frozen=True)
@@ -61,10 +62,10 @@ def parse(argv: list[str], raw: bytes) -> Hook | None:
         if argv or not isinstance(subtype, str) or subtype not in adapter.NOTIFICATION_TYPES:
             return None
         reason = adapter.NOTIFICATION_TYPES[subtype]
+    nested = any(data.get(key) for key in ("agent_id", "agent_type", "subagent_id"))
     if argv:
-        if event not in STATES.get(argv[0], ()):
+        if event not in STATES.get(argv[0], ()) or (event == Event.INTERRUPT and agent != Kind.CODEX):
             return None
-        nested = any(data.get(key) for key in ("agent_id", "agent_type", "subagent_id"))
         return Hook(agent, event, session, turn, "", top_level=not nested)
 
     cwd = data.get("cwd", "")
@@ -81,7 +82,7 @@ def parse(argv: list[str], raw: bytes) -> Hook | None:
     title = agent.title() + (f" [{label}]" if label else "")
     text = f"{title}: {message or 'needs your attention'}"
     safe = "".join(ch for ch in text[:MAX_TOAST] if ch.isprintable())
-    return Hook(agent, event, session, turn, f"\x1b]9;{safe}\x07", reason)
+    return Hook(agent, event, session, turn, f"\x1b]9;{safe}\x07", reason, top_level=not nested)
 
 
 def terminal() -> str | None:
@@ -119,6 +120,7 @@ def emit(toast: str) -> None:
 
 
 def main() -> None:
+    revision = time.monotonic_ns()
     hook = parse(sys.argv[1:], sys.stdin.buffer.read(MAX_INPUT + 1))
     if hook is None:
         return
@@ -127,7 +129,7 @@ def main() -> None:
             try:
                 if os.environ.get("TMUX"):
                     server = Server.connect(deadline=time.monotonic() + 1)
-                    locks.enter_context(server.alert_lock())
+                    locks.enter_context(server.alert_lock(shared=True))
                     if not server.call("show", "-sqv", ALERT_OWNER):
                         emit(hook.toast)
                 else:
@@ -137,4 +139,5 @@ def main() -> None:
         if hook.event:
             from .report import submit
 
-            submit(hook.agent, hook.event, hook.session, hook.turn, hook.reason, top_level=hook.top_level)
+            submit(hook.agent, hook.event, hook.session, hook.turn, hook.reason,
+                   top_level=hook.top_level, revision=revision)

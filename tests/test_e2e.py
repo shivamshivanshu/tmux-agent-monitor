@@ -4,7 +4,8 @@ import shutil
 import unittest
 from pathlib import Path
 
-from tests.support import ROOT, WAIT, WORK, Scratch, TmuxTest, eventually
+from monitor.model import Event
+from tests.support import ROOT, Scratch, TmuxTest, eventually
 
 
 class ColdStartTest(unittest.TestCase):
@@ -23,7 +24,8 @@ class ColdStartTest(unittest.TestCase):
                           "run-shell '~/.config/tmux/plugins/tpm/tpm'\n")
         s.start(config=str(config))
         eventually(lambda: s.run("show", "-sqv", "@am_last_scan"))
-        s.agent("codex", WAIT)
+        s.agent("codex", "fixture")
+        s.enqueue(Event.REQUEST, wake=True)
         eventually(lambda: s.run("display", "-p", "#{@am_mark}") == "W")
         self.assertEqual(s.run("show", "-gv", "prefix"), "C-a")
         client = s.attach()
@@ -49,8 +51,9 @@ class IntegrationTest(TmuxTest):
         for directory in ("monitor", "bin"):
             shutil.copytree(ROOT / directory, clone / directory)
         self.s.run("rename-session", "-t", "$0", "secret #($HOME)")
-        self.s.agent("codex", WORK)
+        self.s.agent("codex", "Working in private")
         self.s.run("run-shell", shlex.quote(str(clone / "bin/agent-monitor")) + " install")
+        self.s.enqueue(Event.PROMPT, wake=True)
         eventually(lambda: self.s.run("display", "-p", "#{@am_mark}") == "R")
         raw = self.s.cli("list", "--json")
         self.assertNotIn("secret", raw)
@@ -69,10 +72,11 @@ class IntegrationTest(TmuxTest):
         )
         self.s.run("source-file", str(config))
         base = self.s.run("show", "-gwv", "window-status-current-format")
-        self.s.agent("codex", WAIT)
+        self.s.agent("codex", "fixture")
         for _ in range(2):
             self.s.run("source-file", str(config))
             self.s.cli("install")
+            self.s.enqueue(Event.REQUEST, wake=True)
             self.s.run("set", "-w", "@claude_state", "busy")
             eventually(lambda: self.s.run("display", "-p", "#{@am_mark}") == "W")
             fmt = self.s.run("display", "-p", "#{E:window-status-current-format}")

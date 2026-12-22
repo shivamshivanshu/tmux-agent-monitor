@@ -55,7 +55,6 @@ class PaneRef:
     width: int
     height: int
     dead: bool
-    generation: int | None
     record: str = ""
     mark: str = ""
     label: str = ""
@@ -85,15 +84,10 @@ class Absent:
 
 
 @dataclass(frozen=True)
-class Screen:
-    text: str
-
-
-@dataclass(frozen=True)
 class Evidence:
     phase: Phase
     rule: str
-    source: str = "screen"
+    source: str
 
 
 @dataclass(frozen=True)
@@ -105,25 +99,13 @@ class PaneState:
     since: float
     source: str
     rule: str
-    generation: int | None = None
-    width: int = 0
-    height: int = 0
-    ready: float | None = None
-    seen: bool = False
-    uncertain: float | None = None
     session: str = ""
     turn: str = ""
     revision: int = 0
     closed: bool = False
-    redraw: float | None = None
-
-    @property
-    def armed(self) -> bool:
-        return self.phase in (Phase.WORKING, Phase.WAITING) and self.uncertain is None
-
-    @property
-    def needs_followup(self) -> bool:
-        return self.ready is not None or self.uncertain is not None or self.redraw is not None
+    held: Phase | None = None
+    held_rule: str = ""
+    previous_turn: str = ""
 
     @property
     def needs_attention(self) -> bool:
@@ -159,7 +141,7 @@ class Event(StrEnum):
     NOTIFY = "Notification"
     STOP = "Stop"
     END = "SessionEnd"
-    SAMPLE = "sample"
+    INTERRUPT = "Interrupt"
 
 
 @dataclass(frozen=True)
@@ -173,11 +155,11 @@ class Hint:
     turn: str = ""
     opened: bool = False
     reason: WaitReason | None = None
+    previous_turn: str = ""
+    acknowledged: bool = False
 
     @property
     def rule(self) -> str:
+        if self.event == Event.REQUEST:
+            return WaitReason.APPROVAL.value
         return self.reason.value if self.reason else self.event.value.lower()
-
-    @property
-    def received(self) -> float:
-        return self.revision / 1_000_000_000

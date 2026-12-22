@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 
-from .model import MAX_FRAME, PaneRef, Screen
+from .model import MAX_FRAME, PaneRef
 
 TIMEOUT = 0.3
 
@@ -120,8 +120,8 @@ class Server:
     def writer(self, *, inbox: bool = False) -> AbstractContextManager[int]:
         return self._lock("-inbox" if inbox else "")
 
-    def alert_lock(self) -> AbstractContextManager[int]:
-        return self._lock("-alerts")
+    def alert_lock(self, *, shared: bool = False) -> AbstractContextManager[int]:
+        return self._lock("-alerts", mode=fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
 
     def save_lock(self) -> AbstractContextManager[int]:
         return self._lock("-save", nonblocking=True)
@@ -130,7 +130,7 @@ class Server:
         return self._lock(f"-worker-{self.epoch}", nonblocking=True)
 
     @contextmanager
-    def _lock(self, suffix: str, *, nonblocking: bool = False) -> Iterator[int]:
+    def _lock(self, suffix: str, *, mode: int = fcntl.LOCK_EX, nonblocking: bool = False) -> Iterator[int]:
         directory = f"/tmp/tmux-agent-monitor-{os.getuid()}"
         try:
             os.mkdir(directory, 0o700)
@@ -147,14 +147,14 @@ class Server:
             if info.st_uid != os.getuid() or info.st_mode != stat.S_IFREG | 0o600 or info.st_nlink != 1:
                 raise TmuxError("unsafe monitor lock file")
             if nonblocking:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, mode | fcntl.LOCK_NB)
             elif self.deadline is None:
-                fcntl.flock(fd, fcntl.LOCK_EX)
+                fcntl.flock(fd, mode)
             else:
                 while True:
                     self.timeout()
                     try:
-                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        fcntl.flock(fd, mode | fcntl.LOCK_NB)
                         break
                     except BlockingIOError:
                         time.sleep(0.002)
@@ -164,14 +164,7 @@ class Server:
         finally:
             os.close(fd)
 
-    def viewport(self, ref: PaneRef, preview: bool = False) -> Screen:
-        capture = [*self.cmd, "capture-pane", "-p", "-t", ref.pane]
-        if preview:
-            capture += ["-S", str(max(0, ref.height - 20))]
+    def preview(self, ref: PaneRef) -> str:
+        capture = [*self.cmd, "capture-pane", "-p", "-t", ref.pane, "-S", str(max(0, ref.height - 20))]
         text = bounded_read(capture, MAX_FRAME, timeout=min(TIMEOUT, self.timeout()))
-        if preview:
-            return Screen("\n".join(text.splitlines()[-20:]))
-        lines = text.splitlines()
-        if len(lines) > 52:
-            text = "\n".join(lines[:20] + [""] + lines[-32:])
-        return Screen(text)
+        return "\n".join(text.splitlines()[-20:])
