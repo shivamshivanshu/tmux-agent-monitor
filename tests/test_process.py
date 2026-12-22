@@ -15,6 +15,7 @@ from monitor.process import (
     macos_executable,
     parse_stat,
     recognize,
+    reporter,
     snapshot,
 )
 from monitor.tmux import Server
@@ -80,6 +81,18 @@ class ProcessTest(TestCase):
                     path.return_value = other
                     owner = identify(ref, {10: recognize(proc, ["claude"])})
                     self.assertEqual(owner, Unknown("unverified-launcher"))
+
+    def test_detached_hook_rejects_unverified_versioned_intermediary(self) -> None:
+        ref = PaneRef("%0", (), 0, "/dev/ttys003", 10, 80, 24, False)
+        agent = Process(10, 1, 10, "ttys003", 10, "S", "100", "claude")
+        child = Process(20, 10, 20, "??", -1, "S", "200", "2.1.354")
+        hook = Process(30, 20, 20, "??", -1, "S", "300", "sh")
+        with (patch.object(sys, "platform", "darwin"), patch("monitor.process.os.getppid", return_value=30),
+              patch("monitor.process.macos_executable", return_value=None), patch("monitor.process.bsd_snapshot") as ps):
+            ps.return_value = {10: recognize(agent, ["claude"]), 20: replace(child, name="sh"), 30: hook}
+            self.assertIsInstance(reporter(ref, Kind.CLAUDE, 1), Identity)
+            ps.return_value[20] = recognize(child, ["claude", "-p", "subtask"])
+            self.assertIsNone(reporter(ref, Kind.CLAUDE, 1))
 
     def test_versioned_linux_process_does_not_probe_macos(self) -> None:
         proc = Process(10, 1, 10, "123", 10, "S", "200", "2.1.354")

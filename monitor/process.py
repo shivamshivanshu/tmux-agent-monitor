@@ -250,6 +250,6 @@ def reporter(ref: PaneRef, kind: Kind, timeout: float) -> Identity | None:
     for proc in chain.values():
         if proc.pid == owner.pid:
             return owner
-        if proc.kind or proc.tty not in (root.tty, "??", "0"):
+        if proc.kind or VERSION.fullmatch(proc.name) or proc.tty not in (root.tty, "??", "0"):
             return None
     return None

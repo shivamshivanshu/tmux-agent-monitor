@@ -49,7 +49,7 @@ def merge(prior: PaneState | None, inbox: Hint | None, new: Hint) -> Hint | None
     if new.event == Event.END:
         return replace(new, session="", turn="") if session and new.session == session else None
     if inbox:
-        if inbox.event in (Event.STOP, Event.INTERRUPT, Event.END):
+        if inbox.event.closes_turn:
             return None
     elif prior and prior.closed:
         return None
@@ -59,7 +59,7 @@ def merge(prior: PaneState | None, inbox: Hint | None, new: Hint) -> Hint | None
         if not new.turn and not (new.kind == Kind.CLAUDE and session == new.session):
             return None
     # A prompt or progress between two waits starts a new episode even within one scan.
-    resumed = new.event in (Event.NOTIFY, Event.REQUEST) and inbox and inbox.event == Event.TOOL
+    resumed = new.event.requests_attention and inbox and inbox.event == Event.TOOL
     opened = bool(inbox and (inbox.opened or resumed))
     return replace(new, session=new.session or session, turn=new.turn or turn,
                    previous_turn=previous_turn, opened=opened)
@@ -79,7 +79,7 @@ def submit(agent: str, event: str, session_id: str | None, turn_id: str,
         action = Event.PROMPT if capture_only else Event(event)
         if action == Event.INTERRUPT and kind != Kind.CODEX:
             return
-        if action in (Event.REQUEST, Event.NOTIFY) and action != AGENTS[kind].ATTENTION_EVENT:
+        if action.requests_attention and action != AGENTS[kind].ATTENTION_EVENT:
             return
         deadline = revision / 1_000_000_000 + REPORT_BUDGET
         server = Server.connect(deadline=min(deadline, time.monotonic() + CONNECT_BUDGET))
@@ -97,6 +97,7 @@ def submit(agent: str, event: str, session_id: str | None, turn_id: str,
             if not ref or ref.root != initial.root:
                 return
             commands = []
+            rejected = False
             if not capture_only and session_id is not None:
                 prior = codec.decode(ref.record)
                 inbox = pending(ref.inbox, server.epoch, owner, prior)
@@ -106,9 +107,17 @@ def submit(agent: str, event: str, session_id: str | None, turn_id: str,
                 if hint:
                     commands.append(f"set -p -t {pane} @am_inbox {codec.encode_hint(hint)}")
                     commands.append(schedule.dispatch(server))
+                elif action == Event.PROMPT:
+                    rejected = True
+                elif action == Event.END:
+                    active = inbox or prior
+                    rejected = (active is not None and active.fingerprint == new.fingerprint
+                                and active.session == new.session)
             previous = None
             if action in (Event.PROMPT, Event.END):
                 from . import resume
+                if rejected and resume.UUID.fullmatch(session_id or ""):
+                    return
                 previous = resume.previous_revision(server, pane, revision)
                 if previous is not None:
                     # Fence a failed private write before publishing the status hint.

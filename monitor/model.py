@@ -143,6 +143,14 @@ class Event(StrEnum):
     END = "SessionEnd"
     INTERRUPT = "Interrupt"
 
+    @property
+    def requests_attention(self) -> bool:
+        return self in (Event.NOTIFY, Event.REQUEST)
+
+    @property
+    def closes_turn(self) -> bool:
+        return self in (Event.STOP, Event.INTERRUPT, Event.END)
+
 
 @dataclass(frozen=True)
 class Hint:

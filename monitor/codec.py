@@ -87,8 +87,9 @@ def encode_hint(hint: Hint) -> str:
     if not (_metadata(hint) and hint.revision and type(hint.opened) is bool
             and isinstance(hint.epoch, str) and re.fullmatch("[a-f0-9]{24}", hint.epoch)
             and isinstance(hint.event, Event)
-            and type(hint.acknowledged) is bool and (not hint.acknowledged or hint.event == Event.STOP)
-            and (hint.event not in (Event.REQUEST, Event.NOTIFY)
+            and type(hint.acknowledged) is bool
+            and (not hint.acknowledged or hint.event == Event.STOP or hint.event.requests_attention)
+            and (not hint.event.requests_attention
                  or hint.event == AGENTS[hint.kind].ATTENTION_EVENT)
             and (hint.event != Event.INTERRUPT or hint.kind == Kind.CODEX)
             and (hint.event != Event.STOP or (hint.session and (hint.turn or hint.kind == Kind.CLAUDE)))

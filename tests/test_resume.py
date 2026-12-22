@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from monitor import restore, resume, resurrect, sidebar
+from monitor import inventory, process, report, restore, resume, resurrect, sidebar
 from monitor.tmux import Server, TmuxError
 from tests.support import CLI, ROOT, Scratch, eventually
 
@@ -25,8 +25,8 @@ if len(sys.argv) > 1:
     sys.exit(17)
 print("synthetic", flush=True)
 for line in sys.stdin:
-    route, event, session = json.loads(line)
-    payload = dict(hook_event_name=event, session_id=session)
+    route, event, session, turn = json.loads(line)
+    payload = dict(hook_event_name=event, session_id=session, turn_id=turn)
     subprocess.run([HOOK, "--agent", agent, route], input=json.dumps(payload).encode(), check=True)
     (home / (os.environ["TMUX_PANE"] + ".done")).touch()
 """
@@ -75,9 +75,9 @@ class Fixture(unittest.TestCase):
     def agent(self, kind: str = "codex", pane: str = "%0", cwd: Path | None = None) -> None:
         self.s.respawn_agent(pane, kind, ready="synthetic", cwd=cwd)
 
-    def hook(self, session: object, route: str = "capture", pane: str = "%0") -> None:
+    def hook(self, session: object, route: str = "capture", pane: str = "%0", *, turn: str = "") -> None:
         event = {"busy": "UserPromptSubmit", "capture": "SessionStart", "clear": "SessionEnd"}[route]
-        eventually(self.s.dispatch(pane, json.dumps([route, event, session])).exists)
+        eventually(self.s.dispatch(pane, json.dumps([route, event, session, turn])).exists)
 
     def latest(self) -> resume.Snapshot:
         snap = resume.read(resume.path()).latest
@@ -108,6 +108,45 @@ class Capture(Fixture):
             self.assertEqual(len(resume.collect(self.server).chats), 1)
             self.agent()
             self.assertFalse(resume.collect(self.server).chats)
+
+    def test_rejected_prompt_cannot_replace_pending_chat(self) -> None:
+        self.install()
+        self.agent()
+        self.hook(A, "busy", turn="one")
+        self.s.cli("scan")
+        with self.server.writer():
+            self.hook(B, "busy", turn="two")
+            self.hook(A, "busy", turn="one")
+        self.assertEqual(self.saved(), [B])
+
+    def test_older_session_end_cannot_clear_newer_progress(self) -> None:
+        self.install()
+        self.agent()
+        self.hook(A, "busy")
+        ref = inventory.read_pane(self.server, "%0")
+        owner = process.identify(ref, process.snapshot([ref]))
+        with (patch.dict(os.environ, TMUX=self.s.env["TMUX"], TMUX_PANE="%0"),
+              patch.object(process, "reporter", return_value=owner)):
+            revision = time.monotonic_ns()
+            report.submit("codex", "PostToolUse", A, "")
+            report.submit("codex", "SessionEnd", A, "", revision=revision)
+        self.assertEqual(self.saved(), [A])
+
+    def test_stale_turn_cannot_clear_current_chat(self) -> None:
+        self.install()
+        self.agent()
+        self.hook(A, "busy", turn="first")
+        self.hook(A, "busy", turn="second")
+        self.assertEqual(self.saved(), [A])
+        revision = self.s.run("show", "-pqv", "@am_chat_revision")
+        self.hook(A, "clear", turn="first")
+        self.assertEqual(self.s.run("show", "-pqv", "@am_chat_revision"), revision)
+        self.assertEqual(self.saved(), [A])
+        self.hook(A, "clear", turn="second")
+        self.assertFalse(self.saved())
+        self.hook(B)
+        self.hook(B, "clear", turn="capture-only")
+        self.assertFalse(self.saved())
 
     def test_capture_order_invalidation_and_privacy(self) -> None:
         self.install()

@@ -75,9 +75,8 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
         refs = [r for r in refs if r.inbox or r.pane in remaining]
     refs.sort(key=lambda r: not r.inbox)
     full_scan = trigger in ("manual", "periodic", "bootstrap")
-    needs_view = any(state and state.unread for state in prior.values())
     owners = process.candidates_by_root(refs)
-    viewed = visible(server, refs, clients) if needs_view or any(r.inbox for r in refs) else set()
+    viewed: set[str] | None = None
     changes = []
     next_cursor = ""
     scanned = False
@@ -97,12 +96,14 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
         previous = prior[ref.pane]
         hint = (report.pending(ref.inbox, server.epoch, owner, previous)
                 if ref.inbox and not isinstance(owner, Absent) else None)
-        focused = ref.pane in viewed
+        if viewed is None and ((previous and previous.unread) or (hint and hint.event == Event.STOP)):
+            viewed = visible(server, refs, clients)
+        focused = viewed is not None and ref.pane in viewed
         state = reduce.step(previous, owner, focused, wall, hint)
         inbox = ""
         if blocked and hint:
             inbox = ref.inbox
-            if focused and hint.event == Event.STOP and not hint.acknowledged:
+            if not hint.acknowledged and (hint.event.requests_attention or (focused and hint.event == Event.STOP)):
                 inbox = codec.encode_hint(replace(hint, acknowledged=True))
         commands = updates(ref, previous, state, owner, inbox)
         if commands:

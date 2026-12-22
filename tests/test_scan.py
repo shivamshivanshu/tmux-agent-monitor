@@ -12,6 +12,27 @@ from tests.support import TmuxTest, eventually
 
 
 class ScanTest(TmuxTest):
+    def test_focus_lookup_only_for_completion_or_unread(self) -> None:
+        self.s.run("split-window", "-d", "sleep 600", ";", "set", "-s", "@am_epoch", "a" * 24)
+        panes = ("%0", "%1")
+        for pane in panes:
+            self.s.agent("codex", "fixture", pane)
+        server = Server.connect(self.s.socket)
+        with server.writer(), patch("monitor.scan.visible", return_value=set()) as visible:
+            for pane in panes:
+                self.s.enqueue(Event.TOOL, pane)
+            reconcile(server, "event")
+            visible.assert_not_called()
+            for pane in panes:
+                self.s.enqueue(Event.STOP, pane)
+            reconcile(server, "event")
+            visible.assert_called_once()
+            visible.reset_mock()
+            visible.return_value = set(panes)
+            reconcile(server, "event")
+            visible.assert_called_once()
+            self.assertFalse(any(row.state.unread for row in inventory.rows(server)))
+
     def test_splits_confirm_unread_move_exit_and_repair(self) -> None:
         self.s.run("split-window", "-d", "sleep 600")
         self.s.agent("claude", "fixture")
@@ -79,7 +100,8 @@ class ScanTest(TmuxTest):
         server = Server.connect(self.s.socket)
         with server.writer():
             reconcile(server, "manual")
-            token = self.s.enqueue(Event.REQUEST)
+            pending = codec.decode_hint(self.s.enqueue(Event.REQUEST))
+            token = codec.encode_hint(replace(pending, acknowledged=True))
             with patch.object(process, "identify", return_value=Unknown("unavailable")):
                 for _ in range(2):
                     self.assertEqual(reconcile(server, "event").stale, 0)
@@ -136,7 +158,8 @@ class ScanTest(TmuxTest):
         self.s.agent("codex", "agent")
         server = Server.connect(self.s.socket)
         with server.writer():
-            token = self.s.enqueue(Event.REQUEST)
+            pending = codec.decode_hint(self.s.enqueue(Event.REQUEST))
+            token = codec.encode_hint(replace(pending, acknowledged=True))
             with patch.object(process, "identify", return_value=Unknown("unavailable")):
                 self.assertEqual(reconcile(server, "manual", budget=0).deferred, 1)
                 self.assertEqual(reconcile(server, "follow", budget=0).deferred, 0)
@@ -199,7 +222,8 @@ class ScanTest(TmuxTest):
         self.s.cli("scan")
         self.assertEqual(inventory.read(server)[0].record, refs[0].record)
         with server.writer():
-            token = self.s.enqueue(Event.REQUEST)
+            pending = codec.decode_hint(self.s.enqueue(Event.REQUEST))
+            token = codec.encode_hint(replace(pending, acknowledged=True))
             os.kill(owner.pid, signal.SIGSTOP)
             try:
                 reconcile(server, "event")

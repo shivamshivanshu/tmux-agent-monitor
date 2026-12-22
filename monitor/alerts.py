@@ -9,7 +9,6 @@ from typing import NamedTuple
 from . import codec, navigate, process, report, wezterm
 from .model import (
     AlertAction,
-    Event,
     Identity,
     PaneRef,
     Phase,
@@ -156,9 +155,9 @@ def pending_baseline(prior: Watch | None, refs: list[PaneRef], epoch: str) -> Wa
         if not ref.inbox or ref.dead:
             continue
         hint = report.pending(ref.inbox, epoch, Unknown("unverified"), codec.decode(ref.record))
-        if hint and hint.event in (Event.REQUEST, Event.NOTIFY):
+        if hint and hint.event.requests_attention:
             key = wezterm.digest((ref.pane, hint.fingerprint))
-            if prior is None or prior.get(key) == BLOCKED:
+            if prior is None or hint.acknowledged or prior.get(key) == BLOCKED:
                 blocked[key] = BLOCKED
     return blocked
 

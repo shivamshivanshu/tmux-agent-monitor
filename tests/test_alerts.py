@@ -260,6 +260,21 @@ class AlertTest(TmuxTest):
             self.fire(109)
         self.assertFalse(wezterm.load(self.server).clients)
 
+    def test_unverified_first_wait_after_enrollment_recovers_silently(self) -> None:
+        self.s.cli("alerts", "on", "--confirm-hooks", "--client", self.client.name)
+        self.assertNotIn(OSC, self.fire(100))
+        self.s.run("new-window", "-d", "sleep 600")
+        self.s.agent("codex", "new", "%2")
+        self.s.enqueue(Event.REQUEST, "%2")
+        with patch.object(process, "identify", return_value=Unknown("unavailable")):
+            self.assertNotIn(OSC, self.fire(101))
+        self.assertNotIn(OSC, self.fire(102))
+        self.assertNotIn(OSC, self.fire(103))
+        self.s.enqueue(Event.TOOL, "%2")
+        self.s.enqueue(Event.REQUEST, "%2")
+        self.assertNotIn(OSC, self.fire(104))
+        self.assertEqual(self.fire(105).count(OSC), 1)
+
     def test_enrollment_silences_unverified_waits_without_matching_records(self) -> None:
         self.s.agent("codex", "replacement", "%1")
         self.s.run("new-window", "-d", "sleep 600")

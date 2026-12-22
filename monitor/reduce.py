@@ -4,9 +4,9 @@ from .model import Absent, Event, Hint, Identity, PaneState, Phase, Unknown
 
 
 def consume(state: PaneState, hint: Hint, viewed: bool, wall: float) -> PaneState:
-    if hint.event in (Event.NOTIFY, Event.REQUEST):
+    if hint.event.requests_attention:
         phase = Phase.WAITING
-    elif hint.event in (Event.STOP, Event.INTERRUPT, Event.END):
+    elif hint.event.closes_turn:
         phase = Phase.IDLE
     else:
         phase = Phase.WORKING
