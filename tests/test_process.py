@@ -92,6 +92,8 @@ class ProcessTest(TestCase):
             other = recognize(replace(child, name=name), [name, *args])
             self.assertIsNone(other.kind)
         self.assertEqual(recognize(child, ["codex", "--model", "exec"]).kind, Kind.CODEX)
+        self.assertEqual(recognize(child, ["codex", "-p", "review"]).kind, Kind.CODEX)
+        self.assertTrue(recognize(replace(child, name="claude"), ["claude", "-p", "review"]).headless)
         agent = recognize(child, ["codex"])
         owner = identify(ref, {1: shell, 2: agent})
         self.assertIsInstance(owner, Identity)

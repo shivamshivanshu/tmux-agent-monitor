@@ -5,7 +5,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from .model import Absent, AlertAction, Evidence, FeedMode, Phase
+from .model import Absent, AlertAction, FeedMode, Phase
 from .tmux import Server, TmuxError
 
 
@@ -15,7 +15,7 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--server", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--epoch", help=argparse.SUPPRESS)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("install", "disable", "worker"):
+    for name in ("install", "disable", "worker", "scan"):
         commands.add_parser(name)
     commands.add_parser("doctor").add_argument("--probe", action="store_true")
     commands.add_parser("save-chats").add_argument("file", type=Path)
@@ -30,10 +30,6 @@ def arguments() -> argparse.Namespace:
     alerts.add_argument("--client")
     alerts.add_argument("--confirm-hooks", action="store_true",
                         help="only updated monitor hooks or no hooks send notifications")
-    scan = commands.add_parser("scan")
-    scan.add_argument("trigger", nargs="?", default="manual", help=argparse.SUPPRESS,
-                      choices=["manual", "bootstrap", "periodic", "follow", "event"])
-    scan.add_argument("ticket", nargs="?", default="", help=argparse.SUPPRESS)
     for name in ("list", "explain"):
         sub = commands.add_parser(name)
         if name == "explain":
@@ -64,10 +60,10 @@ def report(server: Server, args: argparse.Namespace) -> None:
         prior = codec.decode(ref.record)
         hint = pending(ref.inbox, owner, prior) if not isinstance(owner, Absent) else None
         state = reduce.step(prior, owner, False, time.time(), hint)
-        fresh = (Evidence(state.phase, state.rule, state.source) if state
-                 else Evidence(Phase.UNKNOWN, "unavailable", "process"))
+        observation = (dict(phase=state.phase, rule=state.rule, source=state.source) if state
+                       else dict(phase=Phase.UNKNOWN, rule="unavailable", source="process"))
         result = dict(pane=ref.pane, evidence=getattr(owner, "provenance", None),
-                      reason=getattr(owner, "reason", None), observation=asdict(fresh),
+                      reason=getattr(owner, "reason", None), observation=observation,
                       held=bool(state and state.held),
                       pending=hint is not None,
                       previous=prior.phase if prior else None, since=prior.since if prior else None,
@@ -131,7 +127,7 @@ def main() -> int:
             worker(server)
         elif args.command == "scan":
             from .schedule import fire
-            fire(server, args.trigger, args.ticket)
+            fire(server, "manual")
         elif args.command == "wezterm":
             from . import wezterm
             print(wezterm.configure(server, "off" if args.mode == "off" else FeedMode(args.mode), args.client))

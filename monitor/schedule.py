@@ -90,7 +90,7 @@ def worker(server: Server) -> None:
     with server.worker():
         count_launch(server)
         server.publish(f"set -s @am_worker {os.getpid()}")
-        fire(server, "bootstrap", "")
+        fire(server, "bootstrap")
         idle = "#{&&:" + server.guard + ",#{!:#{@am_queued}}}"
         timeout = interval(server.call("show", "-sqv", "@am_backend")) + 2
         while True:
@@ -102,16 +102,17 @@ def worker(server: Server) -> None:
             except subprocess.CalledProcessError:
                 return
             time.sleep(0.06)
-            fire(server, "wake", "")
+            fire(server, "wake")
 
 
-def fire(server: Server, trigger: str, ticket: str) -> None:
+def fire(server: Server, trigger: str) -> None:
     from .scan import reconcile
 
-    if trigger not in ("bootstrap", "wake"):
+    manual = trigger == "manual"
+    if manual:
         count_launch(server)
     with server.writer():
-        drain = (";", "if-shell", "-F", server.guard, "set -su @am_queued") if trigger in ("bootstrap", "wake") else ()
+        drain = () if manual else (";", "if-shell", "-F", server.guard, "set -su @am_queued")
         state, *sessions = server.call(
             "display", "-p", "#{@am_backend}:#{@am_periodic}:#{@am_follow}:#{@am_last_scan}:"
             "#{@am_session_side}:#{@agent-monitor-diagnostics}:#{@am_queued}:#{==:#{@am_wezterm_enabled},1}:"
@@ -119,18 +120,15 @@ def fire(server: Server, trigger: str, ticket: str) -> None:
             *drain, ";", *SESSIONS
         ).splitlines()
         backend, periodic, follow, last, session_side, diagnostics, queued, wezterm, alerts = state.split(":")
+        tick = queued == "periodic" or expired(periodic)
         if trigger == "wake":
-            if not queued and not expired(periodic):
+            if not queued and not tick:
                 return
             trigger = "event"
-        if trigger in ("periodic", "follow"):
-            if not ticket or ticket != (periodic if trigger == "periodic" else follow):
-                return
-        if trigger == "follow" or (follow and expired(follow)):
+        if follow and expired(follow):
             server.publish("set -su @am_follow")
             follow = ""
-        tick = trigger == "periodic" or queued == "periodic" or expired(periodic)
-        if tick or (not last and trigger == "manual"):
+        if tick or (manual and not last):
             if trigger != "bootstrap":
                 trigger = "periodic"
             arm(server, "periodic", interval(backend))
@@ -138,8 +136,7 @@ def fire(server: Server, trigger: str, ticket: str) -> None:
         if not sessions:
             return
         start = time.monotonic()
-        if trigger != "follow":
-            watch(server, backend, sessions)
+        watch(server, backend, sessions)
         temporary = None
         if session_side == "1":
             from . import sidebar

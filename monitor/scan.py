@@ -69,7 +69,6 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
     prior_clean: str | None
     cursor, prior_clean = meta.split(":")
     clean = not cursor or prior_clean == "1"
-    prior = {ref.pane: codec.decode(ref.record) for ref in refs}
     if cursor:
         remaining = set(cursor.split(","))
         refs = [r for r in refs if r.inbox or r.pane in remaining]
@@ -93,7 +92,7 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
         scanned = True
         if isinstance(owner, Identity) and not owner.stopped:
             stats.candidates += 1
-        previous = prior[ref.pane]
+        previous = codec.decode(ref.record)
         hint = (report.pending(ref.inbox, owner, previous)
                 if ref.inbox and not isinstance(owner, Absent) else None)
         new_stop = hint and hint.event == Event.STOP and not hint.acknowledged

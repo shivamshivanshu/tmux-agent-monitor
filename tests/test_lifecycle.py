@@ -1,7 +1,9 @@
 import subprocess
+from unittest.mock import patch
 
 from monitor import install, resurrect
 from monitor.model import Event
+from monitor.schedule import arm
 from monitor.tmux import Server, TmuxError
 from tests.support import CLI, ROOT, TmuxTest, eventually
 
@@ -54,19 +56,31 @@ class LifecycleTest(TmuxTest):
 
     def test_poll_chain_and_old_tickets(self) -> None:
         self.s.cli("install")
-        backend = self.s.run("show", "-sv", "@am_backend")
-        ticket = self.s.run("show", "-sv", "@am_periodic")
-        if backend == "poll":
-            eventually(lambda: self.s.run("show", "-sv", "@am_periodic") != ticket)
-        else:
-            self.s.cli("scan", "periodic", ticket)
-        new = self.s.run("show", "-sv", "@am_periodic")
-        self.s.cli("scan", "periodic", ticket)
-        self.assertNotEqual(ticket, new)
-        self.assertEqual(self.s.run("show", "-sv", "@am_periodic"), new)
+        self.s.wait_for_bootstrap()
+        server = Server.connect(self.s.socket)
+        with server.writer():
+            with patch.object(Server, "publish") as publish:
+                arm(server, "periodic", 1)
+            *options, timer = publish.call_args.args
+            server.publish("set -su @am_queued", *options, timer.removesuffix(" }") + " ; set -s @stale_fired 1 }")
+            old = server.call("show", "-sv", "@am_periodic")
+            arm(server, "periodic", 3)
+            current = server.call("show", "-sv", "@am_periodic")
+            self.assertNotEqual(old, current)
+            eventually(lambda: server.call("show", "-sqv", "@stale_fired"))
+            self.assertEqual(server.call("show", "-sqv", "@am_queued"), "")
+            self.assertEqual(server.call("show", "-sv", "@am_periodic"), current)
+            eventually(lambda: server.call("show", "-sqv", "@am_queued") == "periodic")
+        eventually(lambda: server.call("show", "-sv", "@am_periodic") != current)
+
+    def test_scan_rejects_extra_arguments(self) -> None:
+        for args in (("manual",), ("event",), ("periodic", "ticket")):
+            with self.subTest(args=args):
+                result = subprocess.run([str(CLI), "-S", self.s.socket, "scan", *args], env=self.s.env,
+                                        capture_output=True, timeout=3)
+                self.assertEqual(result.returncode, 2)
 
     def test_stale_timer_and_lost_follow(self) -> None:
-        from monitor.schedule import arm
         self.s.cli("install")
         old = Server.connect(self.s.socket)
         self.s.cli("install")
@@ -76,11 +90,11 @@ class LifecycleTest(TmuxTest):
         self.assertEqual(current, self.s.run("show", "-sv", "@am_periodic"))
         self.s.run("set", "-s", "@am_periodic", "0_lost", ";",
                    "set", "-s", "@am_follow", "0_lost")
-        self.s.cli("scan", "event")
+        self.s.cli("scan")
         recovered = self.s.run("show", "-sv", "@am_periodic")
         self.assertNotEqual(recovered, "0_lost")
         self.assertNotEqual(self.s.run("show", "-sqv", "@am_follow"), "0_lost")
-        self.s.cli("scan", "event")
+        self.s.cli("scan")
         self.assertEqual(recovered, self.s.run("show", "-sv", "@am_periodic"))
 
     def test_invalid_installation_preserves_bindings_hooks_and_epoch(self) -> None:

@@ -2,17 +2,10 @@ from collections.abc import Iterator
 from itertools import pairwise
 
 from ..model import Event, Kind, WaitReason
+from .base import COMMON_EVENTS
 
 KIND: Kind = Kind.CODEX
-EVENTS: dict[str, Event] = {
-    "SessionStart": Event.CAPTURE,
-    "UserPromptSubmit": Event.PROMPT,
-    "PostToolUse": Event.TOOL,
-    "PermissionRequest": Event.REQUEST,
-    "Stop": Event.STOP,
-    "Interrupt": Event.INTERRUPT,
-    "SessionEnd": Event.END,
-}
+EVENTS = COMMON_EVENTS
 TOAST_EVENT: Event = Event.REQUEST
 TURNLESS_STOP = False
 VERSIONED_DIR: str | None = None

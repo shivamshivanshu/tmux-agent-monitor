@@ -15,7 +15,8 @@ from threading import Event as Gate
 from unittest.mock import patch
 
 from monitor import alerts, codec, inventory, notify, process, report
-from monitor.model import AlertAction, Event
+from monitor.agents import AGENTS
+from monitor.model import AlertAction, Event, Kind
 from monitor.notify import MAX_INPUT, parse
 from monitor.tmux import Server, TmuxError
 from tests.support import ROOT, Scratch
@@ -73,6 +74,9 @@ def submit(agent, event, session, turn, reason, *, top_level, revision):
         self.assertEqual(len({path.read_bytes() for path in ROOT.glob("plugins/*/hooks/dispatch.sh")}), 1)
 
     def test_marketplace_commands(self) -> None:
+        self.assertEqual(set(AGENTS), set(Kind))
+        for kind, adapter in AGENTS.items():
+            self.assertIs(adapter.KIND, kind)
         self.output["TMUX_AGENT_MONITOR_DIR"] = str(self.root)
         for agent, request, osc in (("claude", ASK, CLAUDE_OSC), ("codex", PERMISSION, CODEX_OSC)):
             hooks = self.registrations(agent)
@@ -81,6 +85,7 @@ def submit(agent, event, session, turn, reason, *, top_level, revision):
             if agent == "claude":
                 expected |= {"PostToolUseFailure", "PermissionRequest"}
             self.assertEqual(set(hooks), expected)
+            self.assertEqual(set(AGENTS[Kind(agent)].EVENTS), expected)
             for event, groups in hooks.items():
                 with self.subTest(agent=agent, event=event):
                     group, = groups
@@ -174,7 +179,8 @@ def submit(agent, event, session, turn, reason, *, top_level, revision):
             ([], dict(hook_event_name="Notification")), ([], PERMISSION), (["--agent", "codex"], ASK),
             (["busy"], dict(hook_event_name="Stop")), (["done"], dict(hook_event_name="SessionEnd")),
             (["clear"], ASK), (["--agent", "other"], ASK), (["unknown"], ASK), (["wait"], ASK),
-            (["wait"], PERMISSION), ([], dict(PERMISSION, tool_name="AskUserQuestion")),
+            (["wait"], PERMISSION), (["wait"], dict(PERMISSION, tool_name="Bash")),
+            ([], dict(PERMISSION, tool_name="AskUserQuestion")),
             (["--agent", "codex", "busy"], dict(hook_event_name="PostToolUseFailure")),
         ):
             with self.subTest(args=args, data=data):
@@ -196,7 +202,7 @@ def submit(agent, event, session, turn, reason, *, top_level, revision):
         env = self.tmux_env(self.s.env)
         for args, data, expected in (
             ([], dict(ASK, notification_type="elicitation_dialog"), CLAUDE_OSC),
-            (["--agent", "codex"], PERMISSION, CODEX_OSC),
+            (["--agent", "codex"], dict(PERMISSION, tool_name="Bash"), CODEX_OSC),
             (["busy"], {"hook_event_name": "PostToolUse"}, b""),
             (["done"], {"hook_event_name": "Stop"}, b""),
             (["clear"], {"hook_event_name": "SessionEnd"}, b""),
@@ -208,8 +214,9 @@ def submit(agent, event, session, turn, reason, *, top_level, revision):
                 self.assertEqual(output.count(b"\x1b]9;"), int(bool(expected)))
                 self.assertIn(expected, output)
                 self.assertNotIn(b"\x1bPtmux;", output)
-        self.assertEqual(len(self.calls.read_text().splitlines()), 5)
-        self.assertEqual(json.loads(self.calls.read_text().splitlines()[0])[-1], "question")
+        calls = self.calls.read_text().splitlines()
+        self.assertEqual(len(calls), 5)
+        self.assertEqual([json.loads(line)[-1] for line in calls[:2]], ["question", "approval"])
 
     def test_hook_toast_during_scan(self) -> None:
         self.s.start()

@@ -218,7 +218,10 @@ class ScanTest(TmuxTest):
             self.assertEqual(reconcile(server, "manual", budget=0).deferred, 1)
             first = self.s.run("show", "-sv", "@am_cursor")
             self.assertTrue(first)
-            self.assertEqual(reconcile(server, "follow", budget=0).deferred, 0)
+            self.s.run("set", "-pt", first, "@am_record", "remaining")
+            with patch.object(codec, "decode", wraps=codec.decode) as decode:
+                self.assertEqual(reconcile(server, "follow", budget=0).deferred, 0)
+            decode.assert_called_once_with("remaining")
             self.assertFalse(self.s.run("show", "-sqv", "@am_cursor"))
 
     def test_stopped_agent_reports_process_evidence(self) -> None:

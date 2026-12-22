@@ -54,18 +54,12 @@ class SidebarTest(TmuxTest):
         return self.s.run("display", "-pt", target, fmt)
 
     def test_closed_sidebar_reads_one_options_snapshot(self) -> None:
-        calls = []
-
-        def record(server: Server, *args: str) -> str:
-            calls.append(args)
-            return call(server, *args)
-
         with self.server.writer():
             self.s.run("set", "-s", "@am_save_views", "1_2:$0:@0.%0 3_4:$0:@0.%1")
-            call = Server.call
-            with patch.object(Server, "call", record):
+            with patch.object(Server, "call", autospec=True, side_effect=Server.call) as call:
                 sidebar.sync(self.server)
-            self.assertEqual([args for args in calls if args[0] == "show"], [("show", "-s")])
+            reads = [c.args[1:] for c in call.call_args_list if c.args[1] == "show"]
+            self.assertEqual(reads, [("show", "-s")])
             self.assertFalse(self.s.run("show", "-sqv", "@am_save_views"))
 
     def test_detached_sessions_skip_window_queries_but_resume_and_expire(self) -> None:

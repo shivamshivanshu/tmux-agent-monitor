@@ -5,6 +5,7 @@ import sys
 import time
 import unittest
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 from unittest.mock import patch
 
@@ -66,53 +67,36 @@ class Reports(unittest.TestCase):
                     self.assertTrue(report.merge(done, None, fresh).opened)
                     self.assertTrue(report.merge(state, closed, fresh).opened)
 
-    def test_prompt_b_fences_stop_a_with_and_without_scan(self) -> None:
-        second = replace(PROMPT, revision=2 * 10**9, turn="d" * 32)
-        for publish_a in (False, True):
-            for publish_b in (False, True):
-                state = reduce.step(None, OWNER, False, 1, PROMPT) if publish_a else None
-                pending = report.merge(state, None if publish_a else PROMPT, second)
+    def test_second_prompt_fences_previous_turn_before_and_after_scan(self) -> None:
+        for turn, publish_a, publish_b in product(("d" * 32, ""), (False, True), (False, True)):
+            with self.subTest(turn=turn, publish_a=publish_a, publish_b=publish_b):
+                second = replace(PROMPT, revision=2 * 10**9, turn=turn)
+                prior = reduce.step(None, OWNER, False, 1, PROMPT) if publish_a else None
+                inbox = report.merge(prior, None if publish_a else PROMPT, second)
+                inbox = codec.decode_hint(codec.encode_hint(inbox))
                 if publish_b:
-                    state = reduce.step(state, OWNER, False, 2, pending)
-                    pending = None
+                    prior = codec.decode(codec.encode(reduce.step(prior, OWNER, False, 2, inbox)))
+                    inbox = None
                 for event in (Event.STOP, Event.TOOL, Event.REQUEST, Event.END):
-                    self.assertIsNone(report.merge(state, pending, replace(STOP, event=event, revision=3 * 10**9)))
+                    replay = replace(PROMPT, event=event, revision=3 * 10**9)
+                    self.assertIsNone(report.merge(prior, inbox, replay))
                     wrong_session = replace(second, event=event, revision=3 * 10**9, session="e" * 32)
-                    self.assertIsNone(report.merge(state, pending, wrong_session))
-                complete = report.merge(state, pending, replace(second, event=Event.STOP, revision=3 * 10**9))
-                self.assertEqual(reduce.step(state, OWNER, False, 3, complete).mark, "D")
+                    self.assertIsNone(report.merge(prior, inbox, wrong_session))
+                self.assertIsNone(report.merge(prior, inbox, replace(PROMPT, revision=3 * 10**9)))
+                if turn:
+                    complete = report.merge(prior, inbox, replace(second, event=Event.STOP, revision=3 * 10**9))
+                    self.assertEqual(reduce.step(prior, OWNER, False, 3, complete).mark, "D")
+                tool = replace(PROMPT, event=Event.TOOL, revision=4 * 10**9, turn="d" * 32)
+                progress = report.merge(prior, inbox, tool)
+                self.assertEqual(progress.turn, tool.turn)
+                self.assertIsNone(report.merge(prior, progress, replace(PROMPT, revision=5 * 10**9)))
+                done = report.merge(prior, progress, replace(tool, event=Event.STOP, revision=6 * 10**9))
+                self.assertEqual(reduce.step(prior, OWNER, False, 6, done).mark, "D")
+                other = replace(PROMPT, session="e" * 32, revision=7 * 10**9)
+                fresh = report.merge(prior, inbox, other)
+                self.assertEqual((fresh.turn, fresh.previous_turn), (PROMPT.turn, ""))
 
-    def test_turnless_prompt_fences_previous_tag_until_new_turn_binds(self) -> None:
-        second = replace(PROMPT, revision=2 * 10**9, turn="")
-        for publish_a in (False, True):
-            for publish_b in (False, True):
-                with self.subTest(publish_a=publish_a, publish_b=publish_b):
-                    prior = reduce.step(None, OWNER, False, 1, PROMPT) if publish_a else None
-                    inbox = report.merge(prior, None if publish_a else PROMPT, second)
-                    inbox = codec.decode_hint(codec.encode_hint(inbox))
-                    if publish_b:
-                        prior = codec.decode(codec.encode(reduce.step(prior, OWNER, False, 2, inbox)))
-                        inbox = None
-                    for event in (Event.STOP, Event.PROMPT, Event.TOOL, Event.REQUEST):
-                        replay = replace(PROMPT, event=event, revision=3 * 10**9)
-                        self.assertIsNone(report.merge(prior, inbox, replay))
-                    tool = replace(PROMPT, event=Event.TOOL, revision=4 * 10**9, turn="d" * 32)
-                    progress = report.merge(prior, inbox, tool)
-                    self.assertEqual(progress.turn, tool.turn)
-                    self.assertIsNone(report.merge(prior, progress, replace(PROMPT, revision=5 * 10**9)))
-                    done = report.merge(prior, progress, replace(tool, event=Event.STOP, revision=6 * 10**9))
-                    self.assertEqual(reduce.step(prior, OWNER, False, 6, done).mark, "D")
-                    other = replace(PROMPT, session="e" * 32, revision=7 * 10**9)
-                    fresh = report.merge(prior, inbox, other)
-                    self.assertEqual((fresh.turn, fresh.previous_turn), (PROMPT.turn, ""))
-
-    def test_pending_replay_and_partial_identity(self) -> None:
-        prior = reduce.step(None, OWNER, False, 1, PROMPT)
-        for turn in ("d" * 32, ""):
-            second = replace(PROMPT, revision=2 * 10**9, turn=turn)
-            pending = report.merge(prior, None, second)
-            self.assertIsNone(report.merge(prior, pending, replace(PROMPT, revision=3 * 10**9)))
-            self.assertIsNone(report.merge(prior, pending, replace(STOP, revision=3 * 10**9)))
+    def test_tool_enriches_partial_identity(self) -> None:
         partial = replace(PROMPT, event=Event.TOOL, turn="")
         enriched = report.merge(None, partial, replace(STOP, event=Event.TOOL))
         self.assertEqual(enriched.turn, STOP.turn)
@@ -264,9 +248,9 @@ class Delivery(TmuxTest):
                         self.hook(agent, request, detached=detached, **fields)
                         self.assertTrue(self.get("inbox"))
                         before = snapshot()
-                        self.hook(agent, "UserPromptSubmit", agent_type="worker", turn_id="child")
-                        self.hook(agent, request, subagent_id="worker", **fields)
-                        self.hook(agent, "Stop", agent_id="child")
+                        self.hook(agent, "UserPromptSubmit", detached=detached, agent_type="worker", turn_id="child")
+                        self.hook(agent, request, detached=detached, subagent_id="worker", **fields)
+                        self.hook(agent, "Stop", detached=detached, agent_id="child")
                         self.assertEqual(snapshot(), before)
                         scan.reconcile(server, "event")
                         self.assertEqual(self.get("mark"), "W")

@@ -1,17 +1,8 @@
 from ..model import Event, Kind, WaitReason
+from .base import COMMON_EVENTS
 
 KIND: Kind = Kind.CLAUDE
-EVENTS: dict[str, Event] = {
-    "SessionStart": Event.CAPTURE,
-    "UserPromptSubmit": Event.PROMPT,
-    "PostToolUse": Event.TOOL,
-    "PostToolUseFailure": Event.TOOL,
-    "PermissionRequest": Event.REQUEST,
-    "Notification": Event.NOTIFY,
-    "Stop": Event.STOP,
-    "Interrupt": Event.INTERRUPT,
-    "SessionEnd": Event.END,
-}
+EVENTS = COMMON_EVENTS | {Event.NOTIFY.value: Event.NOTIFY, "PostToolUseFailure": Event.TOOL}
 TOAST_EVENT: Event = Event.NOTIFY
 TURNLESS_STOP = True
 VERSIONED_DIR: str | None = ".local/share/claude/versions"

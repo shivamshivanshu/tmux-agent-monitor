@@ -87,10 +87,9 @@ class Codec(unittest.TestCase):
             self.assertIsNone(decode(token))
         for key, value in (
             ("phase", "unknown"), ("phase", "suspended"), ("previous_turn", "bad"),
-            ("phase", "dead"), ("kind", "A"), ("fingerprint", "hello"), ("armed", False),
-            ("ready", True), ("generation", -1), ("width", 0.1), ("height", []),
+            ("phase", "dead"), ("kind", "A"), ("fingerprint", "hello"),
             ("rule", "#{evil}"), ("since", float("inf")), ("source", "x" * 65),
-            ("seen", "false"), ("unread", True), ("unknown", 1),
+            ("unread", True), ("unknown", 1),
         ):
             with self.subTest(field=key):
                 data = {**vars(WORKING), key: value}

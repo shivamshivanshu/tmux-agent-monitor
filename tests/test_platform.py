@@ -13,11 +13,6 @@ class PlatformTest(TmuxTest):
         generation = self.s.run("display", "-p", "#{pane_output_generation}")
         return generation.isdigit() and "-B" in self.s.run("list-commands", "set-hook")
 
-    def test_versions_and_monitor_capability(self) -> None:
-        supported = self.supports_monitors()
-        self.s.cli("install")
-        self.assertEqual(self.s.run("show", "-sv", "@am_backend"), "monitor" if supported else "poll")
-
     def test_probe_ignores_inherited_server_and_cleans_up(self) -> None:
         pid = self.s.run("display", "-p", "#{pid}")
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
@@ -95,8 +90,10 @@ class PlatformTest(TmuxTest):
         self.assertNotIn("client-attached[7941]", self.s.run("show-hooks", "-g"))
 
     def test_doctor_requires_live_monitor_and_owned_command(self) -> None:
+        supported = self.supports_monitors()
         self.s.cli("install")
-        if self.s.run("show", "-sv", "@am_backend") == "poll":
+        self.assertEqual(self.s.run("show", "-sv", "@am_backend"), "monitor" if supported else "poll")
+        if not supported:
             self.assertIn("polling", self.s.cli("doctor"))
             return
         self.assertIn("1/1 session monitors", self.s.cli("doctor"))

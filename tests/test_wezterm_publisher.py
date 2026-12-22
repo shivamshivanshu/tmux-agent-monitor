@@ -208,7 +208,7 @@ class PublisherTest(TmuxTest):
     def test_malformed_flag_and_rearm(self) -> None:
         self.s.run("set", "-s", "@am_wezterm_enabled", "1:\ny", ";", "set", "-s", "@am_wezterm", "broken")
         with patch.object(wezterm, "publish", side_effect=AssertionError):
-            schedule.fire(self.server, "manual", "")
+            schedule.fire(self.server, "manual")
         self.assertTrue(self.s.run("show", "-sqv", "@am_periodic"))
         self.assertTrue(self.s.run("show", "-sqv", "@am_last_scan"))
         with self.assertRaises(TmuxError):
@@ -653,5 +653,5 @@ class PublisherTest(TmuxTest):
         first, = read(self.client)
         self.s.run("set", "-s", "@am_backend", "monitor", ";", "set", "-s", "@am_queued", "periodic")
         with patch.object(schedule, "arm"), patch.object(schedule, "watch"):
-            schedule.fire(self.server, "bootstrap", "")
+            schedule.fire(self.server, "bootstrap")
         self.assertEqual(read(self.client)[0]["seq"], first["seq"] + 1)

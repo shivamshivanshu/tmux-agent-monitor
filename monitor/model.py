@@ -84,13 +84,6 @@ class Absent:
 
 
 @dataclass(frozen=True)
-class Evidence:
-    phase: Phase
-    rule: str
-    source: str
-
-
-@dataclass(frozen=True)
 class PaneState:
     fingerprint: str
     kind: Kind

@@ -101,7 +101,7 @@ class AlertTest(TmuxTest):
 
     def fire(self, now: int) -> bytes:
         with patch.object(schedule, "arm"), patch.object(schedule, "watch"), patch("time.time", return_value=now):
-            schedule.fire(Server.connect(self.s.socket), "manual", "")
+            schedule.fire(Server.connect(self.s.socket), "manual")
         return self.client.read()
 
     def prepare(self) -> None:
@@ -291,14 +291,14 @@ class AlertTest(TmuxTest):
             self.fire(109)
         self.assertFalse(wezterm.load(self.server).clients)
 
-    def test_unverified_first_wait_after_enrollment_recovers_silently(self) -> None:
+    def enroll_then_request(self) -> None:
         self.s.cli("alerts", "on", "--confirm-hooks", "--client", self.client.name)
         self.assertNotIn(OSC, self.fire(100))
         self.s.run("new-window", "-d", "sleep 600")
         self.s.agent("codex", "new", "%2")
         self.s.enqueue(Event.REQUEST, "%2")
-        with patch.object(process, "identify", return_value=Unknown("unavailable")):
-            self.assertNotIn(OSC, self.fire(101))
+
+    def assert_only_next_wait_alerts(self) -> None:
         self.assertNotIn(OSC, self.fire(102))
         self.assertNotIn(OSC, self.fire(103))
         self.s.enqueue(Event.TOOL, "%2")
@@ -306,23 +306,20 @@ class AlertTest(TmuxTest):
         self.assertNotIn(OSC, self.fire(104))
         self.assertEqual(self.fire(105).count(OSC), 1)
 
+    def test_unverified_first_wait_after_enrollment_recovers_silently(self) -> None:
+        self.enroll_then_request()
+        with patch.object(process, "identify", return_value=Unknown("unavailable")):
+            self.assertNotIn(OSC, self.fire(101))
+        self.assert_only_next_wait_alerts()
+
     def test_deferred_scan_keeps_unverified_wait_silent(self) -> None:
-        self.s.cli("alerts", "on", "--confirm-hooks", "--client", self.client.name)
-        self.fire(100)
-        self.s.run("new-window", "-d", "sleep 600")
-        self.s.agent("codex", "new", "%2")
-        self.s.enqueue(Event.REQUEST, "%2")
+        self.enroll_then_request()
         with (self.server.writer(), patch.object(process, "identify", return_value=Unknown("unavailable")),
               patch("time.time", return_value=101)):
             self.assertGreater(scan.reconcile(self.server, "manual", budget=0).deferred, 0)
             self.assertFalse(alerts.poll(self.server, full=True))
         self.s.enqueue(Event.REQUEST, "%2")
-        self.assertNotIn(OSC, self.fire(102))
-        self.assertNotIn(OSC, self.fire(103))
-        self.s.enqueue(Event.TOOL, "%2")
-        self.s.enqueue(Event.REQUEST, "%2")
-        self.assertNotIn(OSC, self.fire(104))
-        self.assertEqual(self.fire(105).count(OSC), 1)
+        self.assert_only_next_wait_alerts()
 
     def test_enrollment_silences_unverified_waits_without_matching_records(self) -> None:
         self.s.agent("codex", "replacement", "%1")

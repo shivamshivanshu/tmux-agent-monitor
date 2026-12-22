@@ -2,6 +2,10 @@ from typing import Protocol
 
 from ..model import Event, Kind, WaitReason
 
+COMMON_EVENTS = {event.value: event for event in (
+    Event.CAPTURE, Event.PROMPT, Event.TOOL, Event.REQUEST, Event.STOP, Event.INTERRUPT, Event.END,
+)}
+
 
 class Agent(Protocol):
     KIND: Kind
