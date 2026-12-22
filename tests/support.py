@@ -83,6 +83,12 @@ class Terminal:
         self.proc.wait(timeout=3)
 
 
+def start_reaper(server: list[str], env: dict[str, str]) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(["/bin/sh", "-c", 'read -r _; exec "$@"', "sh", *server, "kill-server"],
+                            env=env, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            start_new_session=True)
+
+
 class Scratch:
     def __init__(self, *, socket_name: str = "sock,et '1") -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -93,6 +99,7 @@ class Scratch:
                         LC_ALL="C.UTF-8")
         self.cmd = ["tmux", "-N", "-S", self.socket]
         self.clients: list[Terminal] = []
+        self.reaper = start_reaper(self.cmd, self.env)
 
     def start(self, command: str | None = "sleep 600", config: str = "/dev/null") -> None:
         args = ["tmux", "-S", self.socket, "-f", config, "new-session", "-d", "-s", "first"]
@@ -189,8 +196,7 @@ class Scratch:
 
     def close(self) -> None:
         self.close_clients()
-        subprocess.run([*self.cmd, "kill-server"], env=self.env, stderr=subprocess.DEVNULL,
-                       timeout=3, check=False)
+        self.reaper.communicate(timeout=3)
         self.tmp.cleanup()
 
 
