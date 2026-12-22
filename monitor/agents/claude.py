@@ -39,5 +39,5 @@ def is_headless(flags: list[str]) -> bool:
         arg in ("-p", "--print") or arg.startswith("--print=") for arg in flags)
 
 
-def resume_command(chat_id: str) -> list[str]:
-    return [KIND.value, "--resume", chat_id]
+def resume_args(chat_id: str) -> list[str]:
+    return ["--resume", chat_id]

@@ -116,6 +116,8 @@ the window needs 115 columns for the sidebar, border and work panes.
 | `@agent-monitor-side-start` | `on` | `off` keeps the panel closed in new sessions |
 | `@agent-monitor-resurrect` | `off` | `on` hides the sidebar for supported saves |
 | `@agent-monitor-resume` | `off` | `manual` or `auto` enables [exact chat resume](#resume-a-chat) |
+| `@agent-monitor-resume-claude` | `claude` | [Command](#resume-a-chat) that receives `--resume UUID` |
+| `@agent-monitor-resume-codex` | `codex` | [Command](#resume-a-chat) that receives `resume UUID` |
 | `@agent-monitor-diagnostics` | `off` | `on` enables scan counters |
 
 Set `@agent-monitor-key-<suffix>` to change a key, for example
@@ -133,6 +135,17 @@ Escape returns to the live list. Enter opens a new window in your session
 and runs `codex resume UUID` or `claude --resume UUID` in the saved directory.
 The CLI decides whether the chat is still available. A stale selection,
 missing executable, missing directory or CLI exit leaves a login shell.
+
+To keep your usual flags, set the command that receives those arguments.
+It is split like a shell command but runs without a shell. If it cannot be
+parsed or found, the pane shows the reason and leaves a login shell. The
+plain CLI never runs in its place. To use an alias, start an interactive
+shell yourself:
+
+```tmux
+set -g @agent-monitor-resume-codex 'codex --search'
+set -g @agent-monitor-resume-claude 'zsh -ic "my-alias \"$@\"" my-alias'
+```
 
 There is one latest snapshot per user and state directory across servers.
 A [protected save](INSTALL.md#saving-layouts) also replaces it, including

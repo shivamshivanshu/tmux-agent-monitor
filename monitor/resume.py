@@ -5,8 +5,11 @@ import json
 import os
 import re
 import secrets
+import shlex
+import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator
@@ -17,6 +20,7 @@ from pathlib import Path
 from . import codec, inventory, navigate, process, schedule, sidebar
 from .agents import AGENTS
 from .codec import UUID
+from .installation import setting
 from .model import Event, Identity, Kind, PaneRef
 from .tmux import Server, TmuxError
 
@@ -348,6 +352,13 @@ def authorized(server: Server, pane: str, token: str) -> bool:
     return False
 
 
+def launcher(kind: Kind, configured: str) -> list[str]:
+    command = shlex.split(configured) or [kind.value]
+    if not shutil.which(command[0]):
+        raise TmuxError(f"{command[0]} is not an executable on PATH")
+    return command
+
+
 def launch(args: list[str]) -> None:
     server = Server.connect()
     pane = os.environ.get("TMUX_PANE", "")
@@ -366,12 +377,15 @@ def launch(args: list[str]) -> None:
         return
     if server.call("display", "-pt", pane, "#{pane_id}:#{pane_pid}") != f"{pane}:{os.getpid()}":
         return
+    command = launcher(chat.kind, setting(server, f"resume-{chat.kind}", ""))
     os.chdir(chat.cwd)
-    subprocess.run(AGENTS[chat.kind].resume_command(chat.uuid), check=False)
+    subprocess.run([*command, *AGENTS[chat.kind].resume_args(chat.uuid)], check=False)
 
 
 def main(args: list[str]) -> None:
     try:
         launch(args)
-    except (*ERRORS, KeyboardInterrupt):
+    except KeyboardInterrupt:
         pass
+    except ERRORS as error:
+        print(f"agent-monitor: cannot resume chat: {error}", file=sys.stderr)

@@ -62,5 +62,5 @@ def is_headless(flags: list[str]) -> bool:
     return next((key in COMMANDS for key, _ in options(flags) if not key.startswith("-")), False)
 
 
-def resume_command(chat_id: str) -> list[str]:
-    return [KIND.value, "resume", chat_id]
+def resume_args(chat_id: str) -> list[str]:
+    return ["resume", chat_id]

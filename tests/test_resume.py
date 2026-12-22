@@ -245,6 +245,22 @@ class Manual(Fixture):
                           ["claude", "--resume", B, str(self.s.home.resolve())]])
         self.assertFalse((self.s.home / "BAD").exists())
 
+    def test_configured_command_runs_with_its_flags_or_explains(self) -> None:
+        self.install()
+        self.agent()
+        self.hook(A)
+        self.saved()
+        for command, reason in (("missing --flag", "missing is not an executable on PATH"),
+                                ("codex 'open", "No closing quotation"),
+                                ("""sh -c 'codex --search "$@"' alias""", None)):
+            self.s.run("set", "-g", "@agent-monitor-resume-codex", command)
+            pane = self.s.run("new-window", "-P", "-F", "#{pane_id}", resume.LAUNCH, self.latest().generation, "0")
+            if reason:
+                self.s.capture_until(pane, reason)
+        eventually(self.calls.read_text)
+        call, = self.calls.read_text().splitlines()
+        self.assertEqual(json.loads(call)[:-1], ["codex", "--search", "resume", A])
+
     def test_missing_executable_directory_and_snapshot_return_to_shell(self) -> None:
         self.install()
         cwd = self.s.home / "gone"
