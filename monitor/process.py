@@ -146,10 +146,21 @@ def bsd_snapshot(timeout: float = 0.3, *, tty: str | None = None) -> dict[int, P
     return result
 
 
+def macos_snapshot(refs: list[PaneRef]) -> dict[int, Process]:
+    terminals = [ref.tty for ref in refs if not ref.dead and ref.tty]
+    if not terminals:
+        return {}
+    try:
+        return bsd_snapshot(tty=",".join(terminals))
+    except subprocess.CalledProcessError:
+        # Darwin rejects the entire -t list if one terminal disappeared.
+        return bsd_snapshot() if len(terminals) > 1 else {}
+
+
 def snapshot(refs: list[PaneRef]) -> dict[int, Process]:
     if sys.platform == "darwin":
         try:
-            return bsd_snapshot(tty=refs[0].tty if len(refs) == 1 else None)
+            return macos_snapshot(refs)
         except OSError, subprocess.SubprocessError, ValueError:
             return {}
     result = {}

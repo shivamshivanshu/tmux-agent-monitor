@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -37,6 +38,20 @@ class ProcessTest(TestCase):
         self.assertEqual(run.call_args.args[0][2:4], ["-t", "/dev/ttys004"])
         self.assertEqual(list(owners), [11])
         self.assertEqual(owners[11].kind, Kind.CODEX)
+
+    def test_macos_scan_limits_ps_to_live_panes_and_recovers_from_detach(self) -> None:
+        first = PaneRef("%0", (), 0, "/dev/ttys003", 10, 80, 24, False)
+        second = replace(first, pane="%1", root=12, tty="/dev/ttys004")
+        dead = replace(first, pane="%2", dead=True)
+        with patch.object(sys, "platform", "darwin"), patch("monitor.process.bsd_snapshot") as ps:
+            self.assertEqual(snapshot([dead]), {})
+            ps.assert_not_called()
+            snapshot([first, dead, second])
+            ps.assert_called_once_with(tty="/dev/ttys003,/dev/ttys004")
+            survivor = Process(10, 1, 10, "ttys003", 10, "S", "100", "codex")
+            ps.side_effect = [subprocess.CalledProcessError(1, "ps"), {10: survivor}]
+            self.assertEqual(snapshot([first, second]), {10: survivor})
+            ps.assert_called_with()
 
     def test_exact_match_and_ancestry(self) -> None:
         tty = "null" if sys.platform == "darwin" else str(os.stat("/dev/null").st_rdev)
