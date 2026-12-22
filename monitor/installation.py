@@ -35,16 +35,12 @@ def _valid(data: dict) -> bool:
         return True
     epoch = data.get("epoch")
     keys = data.get("keys")
-    formats = data.get("formats")
     hooks = data.get("hooks", {})
     entry = data.get("resurrect", {})
     return (
         isinstance(epoch, str) and re.fullmatch("[a-f0-9]{24}", epoch) is not None
         and isinstance(keys, dict)
         and all(PREFIX_KEY.fullmatch(k) and _text(v) for k, v in keys.items())
-        and isinstance(formats, dict)
-        and all(k in ("window-status-format", "window-status-current-format", "status-right") and _pair(v)
-                for k, v in formats.items())
         and isinstance(hooks, dict)
         and all(scope in ("-g", "-gw") and _strings(slots) and all(map(_slot, slots))
                 for scope, slots in hooks.items())

@@ -69,34 +69,6 @@ def key_command(server: Server, action: str, session_side: bool, position: sideb
     return ["run-shell", "-C", shlex.join(popup)]
 
 
-LEGACY_STRIP = (
-    "#{?#{m:*W*,#{P:#{@am_mark}}},#[bg=#fb4934]  #[default],"
-    "#{?#{m:*D*,#{P:#{@am_mark}}},#[bg=#689d6a]  #[default],"
-    "#{?#{m:*R*,#{P:#{@am_mark}}},#[bg=#d79921]  #[default],}}}"
-)
-LEGACY_SUMMARY = (
-    "#{?#{&&:#{@am_W},#{e|>=:#{client_width},48}},#[fg=#fb4934]W#{@am_W} #[default],}"
-    "#{?#{&&:#{@am_D},#{e|>=:#{client_width},62}},#[fg=#689d6a]D#{@am_D} #[default],}"
-    "#{?#{&&:#{@am_R},#{e|>=:#{client_width},76}},#[fg=#d79921]R#{@am_R} #[default],}"
-)
-
-
-def restore_format(server: Server, name: str, before: str, after: str) -> None:
-    scope = "-g" if name == "status-right" else "-gw"
-    current = server.call("show", scope + "v", name)
-    if current == after:
-        value = before
-    elif name == "status-right":
-        if not all(s.startswith(LEGACY_SUMMARY) and s.count(LEGACY_SUMMARY) == 1 for s in (after, current)):
-            return
-        value = current.removeprefix(LEGACY_SUMMARY)
-    else:
-        if not all(s.endswith(LEGACY_STRIP) and s.count(LEGACY_STRIP) == 1 for s in (after, current)):
-            return
-        value = current.removesuffix(LEGACY_STRIP)
-    server.publish(shlex.join(["set", scope, name, value]))
-
-
 def save(server: Server, data: dict) -> None:
     token = base64.urlsafe_b64encode(codec.compact_json(data)).decode()
     server.publish("set -s @am_install " + token)
@@ -150,8 +122,6 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
             current = bound.get(key)
             if current and (current == fingerprint or (not fingerprint and data["epoch"] in current)):
                 server.publish(shlex.join(["unbind", "-T", "prefix", key]))
-        for name, (before, after) in data["formats"].items():
-            restore_format(server, name, before, after)
     # TPM can load before the first pane, and persistent servers can lose the last one.
     for ref in inventory.read(server) if sessions and (had_epoch or not reload) else ():
         # The first scan after a reload verifies each record and pending event, then restores the mark.
@@ -161,8 +131,8 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
         if not reload or not resume.enabled(server):
             keys += ("chat",)
         server.publish(*(f"set -pu -t {ref.pane} @am_{key}" for key in keys))
-    owned = {"@am_" + k for k in [*COUNTERS, "captures", "failures", "backend", "follow", "periodic", "queued", "rescue", "worker",
-                                   "session_side", "side_config", "cursor", "clock", "due", "last_scan", "W", "D", "R"]}
+    owned = {"@am_" + k for k in [*COUNTERS, "backend", "follow", "periodic", "queued", "rescue", "worker",
+                                   "session_side", "side_config", "cursor", "clock", "due", "last_scan"]}
     if not reload or not session_side:
         owned.add("@am_save_views")
     options = (line.partition(" ")[0] for line in server.call("show", "-s").splitlines())
@@ -213,8 +183,7 @@ def install(original: Server) -> None:
                     index += 1
                 hooks[scope].append(f"{event}[{index}]")
         data = dict(epoch=server.epoch, hooks=hooks, session_side=session_side, keys=dict.fromkeys(keys, ""),
-                    watch=schedule.dispatch(server, True),
-                    formats={}, warnings=warnings)
+                    watch=schedule.dispatch(server, True), warnings=warnings)
         registration = None
         if resume.enabled(original):
             registration = resurrect.registration(original)

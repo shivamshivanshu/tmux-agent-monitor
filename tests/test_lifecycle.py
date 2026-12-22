@@ -106,8 +106,7 @@ class LifecycleTest(TmuxTest):
         before = [self.s.run(*args) for args in commands]
         invalid = [
             dict(epoch=""), dict(keys={"M": ""}), dict(keys={"B": None}),
-            dict(formats={"status-left": ["", ""]}), dict(formats={"status-right": ["bad\x00", ""]}),
-            dict(formats={"window-status-format": ["one"]}),
+            dict(keys={"B": "bad\x00"}),
             dict(hooks={"-w": []}), dict(hooks={"-g": ["bad-name[1]"]}),
             dict(hooks={"-gw": ["pane-exited"]}), dict(hooks={"-gw": [1]}),
             dict(hooks={"-g": ["client-attached[4294967296]"]}),

@@ -60,29 +60,3 @@ class IntegrationTest(TmuxTest):
         self.assertNotIn("Working", raw)
         self.assertEqual(json.loads(raw)["version"], 1)
         self.s.cli("disable")
-
-    def test_copied_theme_and_legacy_hook(self) -> None:
-        config = self.s.home / "theme.conf"
-        config.write_text(
-            "set -g @agent-monitor-style auto\n"
-            "set -g prefix C-a\nset -g focus-events on\nset -g status-right-length 40\n"
-            "set -g status-right '#[fg=#689d6a]#[bg=#689d6a,fg=#282828,bold]  %H:%M  '\n"
-            "setw -g window-status-format '#[fg=#a89984,bg=#3c3836,nobold] #I:#W#{?#{@claude_state}, #[default]  , }'\n"
-            "setw -g window-status-current-format '#[fg=#282828,bg=#458588,bold] #I:#W*#{?#{@claude_state}, #[default]  , }'\n"
-        )
-        self.s.run("source-file", str(config))
-        base = self.s.run("show", "-gwv", "window-status-current-format")
-        self.s.agent("codex", "fixture")
-        for _ in range(2):
-            self.s.run("source-file", str(config))
-            self.s.cli("install")
-            self.s.enqueue(Event.REQUEST, wake=True)
-            self.s.run("set", "-w", "@claude_state", "busy")
-            eventually(lambda: self.s.run("display", "-p", "#{@am_mark}") == "W")
-            fmt = self.s.run("display", "-p", "#{E:window-status-current-format}")
-            self.assertIn("bg=#458588", fmt)
-            self.assertNotIn("fb4934", fmt)
-            self.assertEqual(self.s.run("show", "-gwv", "window-status-current-format"), base)
-        self.s.cli("disable")
-        self.assertEqual(self.s.run("show", "-gwv", "window-status-current-format"), base)
-        self.assertEqual(self.s.run("show", "-wv", "@claude_state"), "busy")

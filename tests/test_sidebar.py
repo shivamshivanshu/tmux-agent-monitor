@@ -170,11 +170,6 @@ class SidebarTest(TmuxTest):
         self.s.cli("install")
         self.assertIn("skipped key for side", self.s.cli("doctor"))
 
-    def test_retired_style_cannot_disable_panel(self) -> None:
-        self.s.run("set", "-g", "@agent-monitor-style", "off")
-        self.start()
-        self.opened()
-
     def test_narrow_link_detach_and_mode_change(self) -> None:
         self.toggle()
         self.s.run("resize-window", "-x", "114")
