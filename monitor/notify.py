@@ -15,15 +15,14 @@ from .tmux import Server, TmuxError, inherited
 ALERT_OWNER = "@agent-monitor-alert-owner"
 MAX_INPUT = 1 << 20
 MAX_TOAST = 512
-CAPTURE = "SessionStart"
-ROUTES = {"capture": (CAPTURE,), "busy": (Event.PROMPT, Event.TOOL), "wait": (Event.REQUEST,),
+ROUTES = {"capture": (Event.CAPTURE,), "busy": (Event.PROMPT, Event.TOOL), "wait": (Event.REQUEST,),
           "done": (Event.STOP,), "interrupt": (Event.INTERRUPT,), "clear": (Event.END,)}
 
 
 @dataclass(frozen=True)
 class Hook:
     agent: str
-    event: str
+    event: Event | None
     session: str | None
     turn: str
     toast: str
@@ -53,11 +52,11 @@ def parse(argv: list[str], raw: bytes) -> Hook | None:
     turn = data.get("turn_id", "")
     if not isinstance(name, str) or not isinstance(turn, str):
         return None
-    event = adapter.EVENTS.get(name, CAPTURE if name == CAPTURE else "")
+    event = adapter.EVENTS.get(name)
     if name and not event:
         return None
     if not isinstance(session, str):
-        if event not in (CAPTURE, Event.END, Event.PROMPT):
+        if event not in (Event.CAPTURE, Event.END, Event.PROMPT):
             return None
         session = None
     reason = None

@@ -76,3 +76,13 @@ Updating TPM alone does not update a cached agent manifest.
 [tests/test_resume.py](tests/test_resume.py) passes alone. Ten copies at once
 fail about half the time, before and after the 2026-12-22 fixes. The resumed
 command is not recorded within four seconds. The cause is not known.
+
+## Possible follow-ups
+
+- **Scan without `ps` on macOS.** A snapshot takes about 45 ms through `ps` and 1.3 ms through libproc, which
+  can also list the processes of a terminal. A changed pane takes its second snapshot under the shared inbox lock.
+  This removes `bsd_snapshot` and allows one module per platform. libproc hides setuid programs, so check
+  agents started below one first.
+- **A third agent** needs a `Kind`, a module in `monitor/agents`, a plugin with its manifest, a marketplace
+  entry and docs. Shared code still assumes that payload field names match, that the executable is named after
+  the `Kind`, and that `CLAUDE_NOTIFY_TOAST_VIA` applies to every agent.

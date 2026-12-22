@@ -19,7 +19,7 @@ from monitor.model import (
 )
 from monitor.picker import Item
 from monitor.tmux import Server
-from tests.support import ROOT, TmuxTest, eventually
+from tests.support import ROOT, TmuxTest, eventually, hook_command
 
 EPOCH = "1" * 24
 OWNER = Identity(Kind.CODEX, "a" * 32, 2, 2, "native")
@@ -208,6 +208,11 @@ else:
 """
 
 
+def touch_before_lock(marker: Path) -> str:
+    return ("import fcntl,pathlib; lock=fcntl.flock; "
+            f"fcntl.flock=lambda *args: (pathlib.Path({str(marker)!r}).touch(), lock(*args)); ")
+
+
 class Delivery(TmuxTest):
     def agent(self, kind: str = "codex", pane: str = "%0") -> None:
         script = self.s.home / kind
@@ -227,8 +232,7 @@ class Delivery(TmuxTest):
 
     def hook(self, kind: str, event: str, pane: str = "%0", *, detached: bool = False, **fields: str) -> None:
         plugin = ROOT / "plugins" / kind
-        hooks = json.loads((plugin / "hooks/hooks.json").read_text())["hooks"]
-        command = hooks[event][0]["hooks"][0]["command"]
+        command = hook_command(kind, event)
         payload = {"hook_event_name": event, "session_id": "session", "turn_id": "turn", **fields}
         code = (f"import os, subprocess; env=dict(os.environ, CLAUDE_PLUGIN_ROOT={str(plugin)!r}, "
                 f"TMUX_AGENT_MONITOR_DIR={str(ROOT)!r}); "
@@ -325,10 +329,8 @@ class Delivery(TmuxTest):
                     done = []
                     for pane in panes:
                         marker = self.s.home / f"{pane}-{event}"
-                        done.append(self.launch(event.value, pane, prefix=(
-                            "import fcntl,os,pathlib; os.setsid(); lock=fcntl.flock; "
-                            f"fcntl.flock=lambda *args: (pathlib.Path({str(marker)!r}).touch(), lock(*args)); "
-                        )))
+                        prefix = "import os; os.setsid(); " + touch_before_lock(marker)
+                        done.append(self.launch(event.value, pane, prefix=prefix))
                         eventually(marker.exists)
                     time.sleep(0.3)
                 for path in done:
@@ -399,10 +401,7 @@ class Delivery(TmuxTest):
             calls += 1
             if calls == 2:
                 marker = self.s.home / "competing"
-                self.launch("Stop", prefix=(
-                    "import fcntl,pathlib; lock=fcntl.flock; "
-                    "fcntl.flock=lambda *args: (pathlib.Path('competing').touch(), lock(*args)); "
-                ))
+                self.launch("Stop", prefix=touch_before_lock(marker))
                 eventually(marker.exists)
             return refs
 
@@ -446,9 +445,7 @@ class Delivery(TmuxTest):
                 if held is reloading:
                     self.s.run("set", "-su", "@am_epoch")
                 with held.writer(inbox=held is current):
-                    done = self.launch(event, prefix=(
-                        "import fcntl,pathlib; lock=fcntl.flock; "
-                        f"fcntl.flock=lambda *args: (pathlib.Path({str(marker)!r}).touch(), lock(*args)); "))
+                    done = self.launch(event, prefix=touch_before_lock(marker))
                     eventually(marker.exists)
                     self.assertFalse(done.exists())
                     self.s.run("set", "-s", "@am_epoch", "2" * 24)

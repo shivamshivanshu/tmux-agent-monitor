@@ -119,9 +119,9 @@ class Server:
     def guard(self) -> str:
         return "#{==:#{pid}:#{@am_epoch}," + f"{self.pid}:{self.epoch}" + "}"
 
-    def publish(self, *commands: str) -> None:
+    def publish(self, *commands: str, condition: str = "1") -> None:
         if commands:
-            self.call("if-shell", "-F", self.guard, " ; ".join(commands))
+            self.call("if-shell", "-F", "#{&&:" + self.guard + "," + condition + "}", " ; ".join(commands))
 
     def pane_write(self, ref: PaneRef, commands: list[str]) -> list[str]:
         root = "#{==:#{pane_pid}," + str(ref.root) + "}"

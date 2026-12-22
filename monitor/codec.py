@@ -93,7 +93,7 @@ def encode_hint(hint: Hint) -> str:
             and isinstance(hint.event, Event)
             and type(hint.acknowledged) is bool
             and (not hint.acknowledged or hint.event == Event.STOP or hint.event.requests_attention)
-            and hint.event in AGENTS[hint.kind].EVENTS.values()
+            and hint.event != Event.CAPTURE and hint.event in AGENTS[hint.kind].EVENTS.values()
             and (hint.event != Event.STOP or (hint.session and (hint.turn or AGENTS[hint.kind].TURNLESS_STOP)))
             and (isinstance(hint.reason, WaitReason) if hint.event.requests_attention else hint.reason is None)):
         raise ValueError("invalid hint")

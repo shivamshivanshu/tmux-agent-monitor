@@ -67,13 +67,16 @@ def submit(agent, event, session, turn, reason, *, top_level, revision):
         self.output["CLAUDE_PLUGIN_ROOT"] = str(package)
         return json.loads((package / "hooks/hooks.json").read_text())["hooks"]
 
+    def test_plugins_share_one_dispatcher(self) -> None:
+        # Agents cache each plugin separately, so every plugin carries its own copy.
+        self.assertEqual(len({path.read_bytes() for path in ROOT.glob("plugins/*/hooks/dispatch.sh")}), 1)
+
     def test_marketplace_commands(self) -> None:
         self.output["TMUX_AGENT_MONITOR_DIR"] = str(self.root)
         for agent, request, osc in (("claude", ASK, CLAUDE_OSC), ("codex", PERMISSION, CODEX_OSC)):
             hooks = self.registrations(agent)
             expected = {"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd",
-                        request["hook_event_name"]}
-            expected.add("Interrupt")
+                        "Interrupt", request["hook_event_name"]}
             if agent == "claude":
                 expected |= {"PostToolUseFailure", "PermissionRequest"}
             self.assertEqual(set(hooks), expected)

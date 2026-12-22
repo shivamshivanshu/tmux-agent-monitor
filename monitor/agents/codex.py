@@ -2,6 +2,7 @@ from ..model import Event, Kind, WaitReason
 
 KIND: Kind = Kind.CODEX
 EVENTS: dict[str, Event] = {
+    "SessionStart": Event.CAPTURE,
     "UserPromptSubmit": Event.PROMPT,
     "PostToolUse": Event.TOOL,
     "PermissionRequest": Event.REQUEST,

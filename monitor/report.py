@@ -76,7 +76,7 @@ def merge(prior: PaneState | None, inbox: Hint | None, new: Hint) -> Hint | None
 class Report:
     pane: str
     kind: Kind
-    event: str
+    event: Event
     session: str | None
     turn: str
     reason: WaitReason | None
@@ -98,38 +98,39 @@ def connect(deadline: float) -> Server | None:
 
 def deliver(server: Server, report: Report) -> None:
     pane = report.pane
-    capture_only = report.event == "SessionStart"
-    action = Event.PROMPT if capture_only else Event(report.event)
     initial = inventory.read_pane(server, pane)
     if not initial:
         return
     owner = process.reporter(initial, report.kind)
     if not owner:
         return
+    records_chat = report.event in (Event.CAPTURE, Event.PROMPT, Event.END)
+    if records_chat:
+        # This import takes about 10 ms, so keep it outside the lock that all panes share.
+        from . import resume
     with server.writer(inbox=True):
         ref = inventory.read_pane(server, pane)
         if not ref or ref.root != initial.root:
             return
         commands = []
         rejected = False
-        if not capture_only and report.session is not None:
+        if report.event != Event.CAPTURE and report.session is not None:
             prior = codec.decode(ref.record)
             inbox = pending(ref.inbox, owner, prior)
-            new = Hint(owner.fingerprint, report.kind, report.revision, action,
+            new = Hint(owner.fingerprint, report.kind, report.revision, report.event,
                        codec.session_digest(report.session), codec.digest_id(report.turn), reason=report.reason)
             hint = merge(prior, inbox, new)
             if hint:
                 commands.append(f"set -p -t {pane} @am_inbox {codec.encode_hint(hint)}")
                 commands.append(schedule.dispatch(server))
-            elif action == Event.PROMPT:
+            elif report.event == Event.PROMPT:
                 rejected = True
-            elif action == Event.END:
+            elif report.event == Event.END:
                 active = inbox or prior
                 rejected = (active is not None and active.fingerprint == new.fingerprint
                             and active.session == new.session)
         previous = None
-        if action in (Event.PROMPT, Event.END):
-            from . import resume
+        if records_chat:
             if rejected and codec.UUID.fullmatch(report.session or ""):
                 return
             previous = resume.previous_revision(server, pane, report.revision)
@@ -152,7 +153,7 @@ def submit(agent: str, event: str, session_id: str | None, turn_id: str,
     if not top_level or not re.fullmatch(r"%[0-9]+", pane) or not os.getenv("TMUX"):
         return
     try:
-        report = Report(pane, Kind(agent), event, session_id, turn_id, reason, revision, received)
+        report = Report(pane, Kind(agent), Event(event), session_id, turn_id, reason, revision, received)
         deadline = revision / 1_000_000_000 + REPORT_BUDGET
         for _ in range(2):
             server = connect(deadline)

@@ -9,25 +9,20 @@ from pathlib import Path
 from monitor import inventory
 from monitor.model import Kind
 from monitor.tmux import Server
-from tests.support import ROOT, eventually
+from tests.support import ROOT, eventually, hook_command
 from tests.test_report import Delivery
 
-WAVES = (("W", ("UserPromptSubmit", "wait")), ("R", ("PostToolUse",)), ("D", ("wait", "PostToolUse", "Stop")))
-
-
-def wait_event(hooks: dict) -> tuple[str, dict[str, str]]:
-    if "PermissionRequest" in hooks:
-        return "PermissionRequest", {"tool_name": "AskUserQuestion"}
-    return "Notification", {"notification_type": "permission_prompt"}
+TURNS = 3
+WAVES = (("W", ("UserPromptSubmit", "PermissionRequest")), ("R", ("PostToolUse",)),
+         ("D", ("PermissionRequest", "PostToolUse", "Stop")))
 
 
 def calls(kind: Kind, pane: str, turn: int, events: tuple[str, ...]) -> list[tuple[str, str]]:
-    hooks = json.loads((ROOT / "plugins" / kind / "hooks/hooks.json").read_text())["hooks"]
     result = []
     for event in events:
-        name, fields = wait_event(hooks) if event == "wait" else (event, {})
-        payload = dict(fields, hook_event_name=name, session_id="test-" + pane, turn_id=str(turn))
-        result.append((hooks[name][0]["hooks"][0]["command"], json.dumps(payload)))
+        payload = dict(hook_event_name=event, session_id="test-" + pane, turn_id=str(turn),
+                       tool_name="AskUserQuestion" if event == "PermissionRequest" else "Bash")
+        result.append((hook_command(kind, event), json.dumps(payload)))
     return result
 
 
@@ -45,7 +40,7 @@ for command, payload in {commands!r}:
 
 
 def run(agents: int, detached: bool, pause: float) -> int:
-    case = Delivery("test_installed_dispatch_with_and_without_tty_and_nested_metadata")
+    case = Delivery()
     case.setUp()
     scratch = case.s
     try:
@@ -63,7 +58,7 @@ def run(agents: int, detached: bool, pause: float) -> int:
             return {row.ref.pane: row.state.mark for row in inventory.rows(server)}
 
         mismatched = 0
-        for turn in range(1, 4):
+        for turn in range(1, TURNS + 1):
             for mark, events in WAVES:
                 gate = scratch.home / f"go-{turn}-{mark}"
                 done = []
@@ -82,7 +77,7 @@ def run(agents: int, detached: bool, pause: float) -> int:
                     print(f"turn {turn} {mark} MISMATCH {marks()}", flush=True)
                 if mark == "W":
                     time.sleep(pause)
-        print(f"{mismatched} of 9 waves mismatched")
+        print(f"{mismatched} of {TURNS * len(WAVES)} waves mismatched")
         return mismatched
     finally:
         case.doCleanups()

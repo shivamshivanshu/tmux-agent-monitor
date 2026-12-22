@@ -239,8 +239,8 @@ def poll(server: Server, *, full: bool) -> bool:
             server.publish(f"set -s {WATCH} '{token}'")
             # A recorded alert is never retried, so slow checks must not use up its delivery time.
             server = server.within(wezterm.BUDGET)
-            if (confirmed and server.call("show", "-sqv", WATCH) == token
-                    and server.call("show", "-sqv", ALERT_OWNER) == "monitor"):
+            if (confirmed and server.call("show", "-sqv", WATCH, ";", "show", "-sqv", ALERT_OWNER)
+                    == token + "\nmonitor"):
                 wezterm.deliver(server, feed, target, toast(confirmed))
         return any(item.started_ms for item in watch.values())
     except OSError, TmuxError, ValueError:

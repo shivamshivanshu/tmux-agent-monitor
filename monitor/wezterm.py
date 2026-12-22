@@ -194,9 +194,10 @@ def parse_feed(token: str, expected_epoch: str) -> Feed:
     return replace(feed, clients=tuple(a for a in clients if a.mode != "writing"))
 
 
-def save(server: Server, feed: Feed) -> None:
+def save(server: Server, feed: Feed, *, condition: str = "1") -> None:
     server.publish(shlex.join(["set", "-s", OPTION, feed.token(server.epoch)]),
-                   "set -s @am_wezterm_enabled 1" if feed.clients else "set -su @am_wezterm_enabled")
+                   "set -s @am_wezterm_enabled 1" if feed.clients else "set -su @am_wezterm_enabled",
+                   condition=condition)
 
 
 def subscriptions(server: Server) -> tuple[Feed, tuple[Attachment, ...]]:
@@ -223,9 +224,8 @@ def deliver(server: Server, feed: Feed, entry: Attachment, frame: bytes) -> int:
 
     def release() -> None:
         # A reservation left behind revokes the client, so clear it even when the shared deadline has passed.
-        fresh = server.within(BUDGET)
-        if fresh.call("display", "-p", ENABLED, ";", "show", "-sqv", OPTION) == "1\n" + reserved.token(server.epoch):
-            save(fresh, feed)
+        token = reserved.token(server.epoch).replace(",", "#,")
+        save(server.within(BUDGET), feed, condition="#{&&:" + ENABLED + ",#{==:#{" + OPTION + "}," + token + "}}")
 
     try:
         save(server, reserved)
@@ -285,7 +285,7 @@ def write_frame(server: Server, reserved: Feed, entry: Attachment, frame: bytes)
 
 
 def clear(server: Server) -> None:
-    server = replace(server, deadline=time.monotonic() + BUDGET)
+    server = server.within(BUDGET)
     try:
         feed, clients = subscriptions(server)
         for entry in clients:
@@ -373,7 +373,7 @@ def snapshot(server: Server) -> list[Row] | None:
 def publish(server: Server, period: int) -> set[str]:
     """Called under the writer. Count periodic ticks independently of sends."""
     sent: set[str] = set()
-    bounded = replace(server, deadline=time.monotonic() + BUDGET)
+    bounded = server.within(BUDGET)
     try:
         feed, clients = subscriptions(bounded)
         ticks = feed.ticks + bool(period)

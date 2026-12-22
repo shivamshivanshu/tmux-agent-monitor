@@ -135,6 +135,7 @@ class Row:
 
 
 class Event(StrEnum):
+    CAPTURE = "SessionStart"
     PROMPT = "UserPromptSubmit"
     TOOL = "PostToolUse"
     REQUEST = "PermissionRequest"

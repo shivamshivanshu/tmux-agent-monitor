@@ -12,10 +12,9 @@ PROC_PIDPATHINFO_MAXSIZE = 4096
 CTL_KERN = 1
 KERN_PROCARGS2 = 49
 STOPPED = 4
-ZOMBIE = 5
 NO_DEVICE = -1
-# struct proc_bsdinfo from <sys/proc_info.h>
-BSD_INFO = struct.Struct("=12I16s32s3I3i2Q")
+# The BsdInfo fields of struct proc_bsdinfo from <sys/proc_info.h>, with name after ruid
+BSD_INFO = struct.Struct("=4xI8xI8xI16x16x32s4xI4x2i4xQ8x")
 
 
 class BsdInfo(NamedTuple):
@@ -30,29 +29,29 @@ class BsdInfo(NamedTuple):
 
 
 @cache
-def library(path: str) -> Any:
+def system() -> Any:
     import ctypes
 
-    return ctypes.CDLL(path)
+    library = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    library.proc_pidinfo.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int)
+    library.proc_pidpath.argtypes = (ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32)
+    return library
 
 
 def info(pid: int) -> BsdInfo | None:
     import ctypes
 
     buffer = ctypes.create_string_buffer(BSD_INFO.size)
-    query = library("/usr/lib/libproc.dylib").proc_pidinfo
-    query.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int)
-    if query(pid, PROC_PIDTBSDINFO, 0, buffer, len(buffer)) != len(buffer):
+    if system().proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, buffer, len(buffer)) != len(buffer):
         return None
-    _, status, _, _, parent, _, _, ruid, _, _, _, _, name, _, _, group, _, device, foreground, _, start, _ = (
-        BSD_INFO.unpack(buffer.raw))
-    return BsdInfo(status, parent, ruid, os.fsdecode(name.split(b"\0", 1)[0]), group, device, foreground, start)
+    status, parent, ruid, name, *rest = BSD_INFO.unpack(buffer.raw)
+    return BsdInfo(status, parent, ruid, os.fsdecode(name.split(b"\0", 1)[0]), *rest)
 
 
 def arguments(pid: int) -> list[str] | None:
     import ctypes
 
-    sysctl = library("/usr/lib/libSystem.B.dylib").sysctl
+    sysctl = system().sysctl
     query = (ctypes.c_int * 3)(CTL_KERN, KERN_PROCARGS2, pid)
     size = ctypes.c_size_t()
     if sysctl(query, 3, None, ctypes.byref(size), None, 0):
@@ -75,6 +74,5 @@ def executable(pid: int) -> Path | None:
     import ctypes
 
     buffer = ctypes.create_string_buffer(PROC_PIDPATHINFO_MAXSIZE)
-    query = library("/usr/lib/libproc.dylib").proc_pidpath
-    query.argtypes = (ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32)
-    return Path(os.fsdecode(buffer.value)) if query(pid, buffer, len(buffer)) > 0 else None
+    found = system().proc_pidpath(pid, buffer, len(buffer)) > 0
+    return Path(os.fsdecode(buffer.value)) if found else None

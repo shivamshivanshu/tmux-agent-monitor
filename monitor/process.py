@@ -41,9 +41,12 @@ def parse_stat(line: str) -> Process:
                    fields[0], fields[19], comm)
 
 
+def is_interpreter(name: str) -> bool:
+    return bool(INTERPRETER.fullmatch(name)) or (sys.platform == "darwin" and name == "Python")
+
+
 def is_candidate(name: str) -> bool:
-    return bool(name in NAMES or INTERPRETER.fullmatch(name) or VERSION.fullmatch(name)
-                or (sys.platform == "darwin" and name == "Python"))
+    return name in NAMES or is_interpreter(name) or bool(VERSION.fullmatch(name))
 
 
 def native_kind(pid: int, name: str) -> Kind | None:
@@ -60,7 +63,7 @@ def recognize(proc: Process, args: list[str]) -> Process:
         return proc
     name = os.path.basename(proc.name)
     evidence = "native"
-    if INTERPRETER.fullmatch(name) or (sys.platform == "darwin" and name == "Python"):
+    if is_interpreter(name):
         if len(args) < 2 or args[1].startswith("-"):
             return proc
         name = os.path.basename(args[1]).removesuffix(".js")
@@ -136,7 +139,7 @@ def darwin_process(pid: int, tty: str) -> Process | None:
         terminal = os.path.basename(tty)
     else:
         terminal = "??" if info.device == darwin.NO_DEVICE else str(info.device)
-    state = {darwin.STOPPED: "T", darwin.ZOMBIE: "Z"}.get(info.status, "S")
+    state = "T" if info.status == darwin.STOPPED else "S"
     return with_arguments(Process(pid, info.parent, info.group, terminal, info.foreground, state,
                                   start_text(info.start), info.name))
 

@@ -412,9 +412,9 @@ class AlertTest(TmuxTest):
         call = Server.call
         reads = 0
 
-        def reject_owner(server, *commands):
+        def reject_owner(server, *commands, **options):
             if not any(ALERT_OWNER in command for command in commands):
-                publish(server, *commands)
+                publish(server, *commands, **options)
 
         def read_once(server, *args):
             nonlocal reads

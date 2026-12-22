@@ -1,5 +1,6 @@
 import errno
 import fcntl
+import json
 import os
 import pty
 import select
@@ -30,6 +31,11 @@ def eventually[T](check: Callable[[], T], timeout: float = 4) -> T:
             raise AssertionError(f"{check!r} still returned {value!r} after {timeout:g}s")
         time.sleep(0.04)
     return value
+
+
+def hook_command(kind: str, event: str) -> str:
+    hooks = json.loads((ROOT / "plugins" / kind / "hooks/hooks.json").read_text())["hooks"]
+    return hooks[event][0]["hooks"][0]["command"]
 
 
 class Terminal:
