@@ -46,9 +46,12 @@ class Fixture(unittest.TestCase):
         tools.mkdir()
         for tool in ("tmux", "python3"):
             (tools / tool).symlink_to(shutil.which(tool))
-        shell = tools / "sh"
-        shell.write_text('#!/bin/sh\nexec /bin/sh "$@"\n')
-        shell.chmod(0o700)
+        if sys.platform == "darwin":
+            shell = Path("/bin/bash")
+        else:
+            shell = tools / "sh"
+            shell.write_text('#!/bin/sh\nexec /bin/sh "$@"\n')
+            shell.chmod(0o700)
         self.s.env.update(SHELL=str(shell), PATH=f"{tools}:/usr/bin:/bin", XDG_STATE_HOME=str(home / "state"))
         for kind in ("codex", "claude"):
             self.assertIsNone(shutil.which(kind, path=self.s.env["PATH"]))

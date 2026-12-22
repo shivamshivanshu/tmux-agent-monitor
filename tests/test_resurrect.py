@@ -19,6 +19,7 @@ class SaveTest(unittest.TestCase):
     def scratch(self) -> Scratch:
         # Upstream scripts parse the socket up to the first comma.
         s = Scratch(socket_name="sock")
+        s.env["COPYFILE_DISABLE"] = "1"
         self.addCleanup(s.close)
         s.start()
         s.env["TMUX"] = f"{s.socket},{s.run('display', '-p', '#{pid}')},0"
