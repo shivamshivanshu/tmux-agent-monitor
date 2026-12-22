@@ -184,23 +184,63 @@ so changes to that code apply immediately. Cached plugins and commands using
 compatibility shim. It forwards to the configured interpreter. Refresh the
 plugins to use the configured interpreter directly.
 
-For a fresh install, run the pair for each agent you use from this repo root.
+### Install the hooks
+
+Run the commands for each agent on every host where you run tmux. For a
+GitHub marketplace, install directly from the published repository.
 
 ```sh
-claude plugin marketplace add "$PWD"
+claude plugin marketplace add shivamshivanshu/tmux-agent-monitor
 claude plugin install monitor-hooks@tmux-agent-monitor
 
-codex plugin marketplace add "$PWD"
+codex plugin marketplace add shivamshivanshu/tmux-agent-monitor
 codex plugin add monitor-hooks@tmux-agent-monitor
 ```
 
-After updating the checkout, refresh or reinstall the hook plugins from
-the updated marketplace on each host. Restart the agents. Verify **nine Claude
-hooks** with `claude plugin details monitor-hooks@tmux-agent-monitor` and
-**seven Codex hooks** in `/hooks`. Review and trust the updated Codex commands,
-including `Interrupt`. For manual registrations, match the events and arguments
-in [Claude's manifest](plugins/claude/hooks/hooks.json) and
+To use the **local TPM checkout** instead, replace
+`shivamshivanshu/tmux-agent-monitor` in the two marketplace commands with
+`"$HOME/.tmux/plugins/tmux-agent-monitor"` or your checkout path. Use one
+marketplace source per agent. [Verify the hooks](#verify-the-hooks) after installation.
+
+### Update the hooks
+
+Update the [TPM plugin](INSTALL.md#quickstart) first and reload tmux.
+The monitor code lives in the TPM checkout even when the hook definitions
+come from GitHub. Check the source for each agent with
+`claude plugin marketplace list` or `codex plugin marketplace list`.
+
+**GitHub marketplace** • Refresh the marketplace and update the installed
+plugin. These commands assume a user-scope Claude installation.
+
+```sh
+claude plugin marketplace update tmux-agent-monitor &&
+  claude plugin update monitor-hooks@tmux-agent-monitor --scope user
+
+codex plugin marketplace upgrade tmux-agent-monitor &&
+  codex plugin add monitor-hooks@tmux-agent-monitor
+```
+
+**Local marketplace** • Update the directory you registered. If it is your
+TPM checkout, the TPM update above already did this. Claude reads the files
+on restart and can report “latest” even when the checkout is stale.
+Codex caches a copy, so rerun `codex plugin add monitor-hooks@tmux-agent-monitor`
+after updating the directory.
+
+### Verify the hooks
+
+Restart the agents after installation or an update. For version 1.1.0,
+check **nine Claude hooks** with `claude plugin details monitor-hooks@tmux-agent-monitor`
+and **seven Codex hooks** in `/hooks`. Review the Codex commands on each host
+before granting trust. Both agents should list `Interrupt`. For manual
+registrations, match the events and arguments in
+[Claude's manifest](plugins/claude/hooks/hooks.json) and
 [Codex's manifest](plugins/codex/hooks/hooks.json).
+
+Submit a prompt and check that the agent shows RUN. Interrupt the active
+turn and check for IDLE without an unread completion. For a pane stuck
+at IDLE, [check the hook source](INSTALL.md#verify-the-installation).
+
+### Hook events
 
 | Hook | Effect |
 |---|---|
@@ -256,7 +296,7 @@ appropriate flags when changing modes or a real prompt could go unannounced.
 
 ## Agent feed v1
 
-[The shared JSON contract](docs/agent-feed-v1.md) defines server snapshots and reference fixtures for any client. The first transport delivers these snapshots to WezTerm.
+[The shared JSON contract](docs/agent-feed-v1.md) defines server snapshots and reference fixtures for any client. The publisher supports **WezTerm** with [Agent Desk](https://github.com/shivamshivanshu/wezterm-agent-desk). Other terminal integrations are **TBD**.
 
 ### Optional WezTerm feed
 

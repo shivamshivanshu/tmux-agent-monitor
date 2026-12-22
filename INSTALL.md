@@ -4,6 +4,11 @@ Use tmux **3.7 or later** and Python **3.14 or later** with curses on the
 machine running the tmux server. [TPM](https://github.com/tmux-plugins/tpm)
 installs the public plugin for you. No fork or manual clone is required.
 
+**Install the Claude Code and Codex plugins too.** TPM installs the monitor
+that discovers agent processes. For RUN, WAIT, DONE and desktop alerts,
+install `monitor-hooks` separately in each CLI you use, on every host
+running those agents. Without the hooks, newly detected agents stay IDLE.
+
 ## Quickstart
 
 [Choose a Python interpreter](#choosing-python) before starting tmux if
@@ -44,10 +49,25 @@ set -g @agent-monitor-key-label 'N'
    prefix is **Ctrl-B**. If you already installed the plugin, use **Shift-U**
    and select `tmux-agent-monitor` to update it. Reload the configuration
    after the update so the running server uses the new hooks and worker.
-3. [Install or refresh the agent hooks](README.md#agent-hooks) on each host
-   and restart your agents. Verify nine Claude hooks and seven Codex hooks,
-   including `Interrupt`. Review Codex trust in `/hooks`. Use one registration
-   per event. Without status events, discovered agents remain IDLE.
+3. Install the hook plugins below on each host. For an existing installation,
+   [update the hooks](README.md#update-the-hooks) instead. Choose one
+   marketplace source per agent to avoid duplicate notifications.
+
+   ```sh
+   # Claude Code
+   claude plugin marketplace add shivamshivanshu/tmux-agent-monitor
+   claude plugin install monitor-hooks@tmux-agent-monitor
+
+   # Codex
+   codex plugin marketplace add shivamshivanshu/tmux-agent-monitor
+   codex plugin add monitor-hooks@tmux-agent-monitor
+   ```
+
+   To [use the local TPM checkout](README.md#install-the-hooks), replace the
+   GitHub repository in each marketplace command with the checkout path.
+   Restart both agents. Check `claude plugin details monitor-hooks@tmux-agent-monitor`
+   for nine Claude hooks. Review and trust the seven Codex hooks in `/hooks`.
+   Both plugins include `Interrupt` in version 1.1.0.
 4. Press **prefix + B** to toggle the panel. Use **prefix + G** for the wide
    picker, including on small or zoomed windows. In either list, press
    **a** to show just waiting agents and unseen completions.
@@ -190,6 +210,11 @@ with the agent's pane ID to check process and hook evidence. If it still
 shows `no-hook`, check plugin registration, Codex trust and the checkout path.
 
 ### Optional WezTerm publisher
+
+The publisher supports **WezTerm** with
+[Agent Desk](https://github.com/shivamshivanshu/wezterm-agent-desk).
+Other terminal integrations are **TBD**. Install Agent Desk on the machine
+running WezTerm. The tmux sidebar and picker work without the publisher.
 
 From the plugin directory, run `bin/agent-monitor wezterm summary` in the
 intended client. Use `detail` instead of `summary` only if you also want
