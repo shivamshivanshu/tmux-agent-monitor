@@ -1,7 +1,10 @@
 import curses
 import os
+import re
 import time
-from collections import Counter
+from collections import Counter, deque
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from . import inventory, labels, navigate, resume, schedule
@@ -34,16 +37,43 @@ class Mouse:
     scroll: int = 0
 
 
-def setup_screen() -> None:
+ESC_DELAY_MS = 25
+SGR_PREFIX = "\x1b[<"
+SGR_LIMIT = 32
+
+
+def use_sgr_mouse() -> bool:
+    return hasattr(curses, "mousemask") and not WHEEL_DOWN
+
+
+@contextmanager
+def setup_screen() -> Iterator[None]:
     curses.curs_set(0)
-    curses.set_escdelay(25)
-    if not hasattr(curses, "mousemask"):
+    curses.set_escdelay(ESC_DELAY_MS)
+    if use_sgr_mouse():
+        try:
+            print("\x1b[?1000h\x1b[?1006h", end="", flush=True)
+            yield
+        finally:
+            print("\x1b[?1006l\x1b[?1000l", end="", flush=True)
         return
-    try:
-        curses.mousemask(curses.BUTTON1_PRESSED | curses.BUTTON4_PRESSED | WHEEL_DOWN)
-        curses.mouseinterval(0)
-    except curses.error:
-        pass
+    if hasattr(curses, "mousemask"):
+        try:
+            curses.mousemask(curses.BUTTON1_PRESSED | curses.BUTTON4_PRESSED | WHEEL_DOWN)
+            curses.mouseinterval(0)
+        except curses.error:
+            pass
+    yield
+
+
+def sgr_mouse(report: str, height: int, width: int) -> Mouse | None:
+    match = re.fullmatch(r"([0-9]+);([0-9]+);([0-9]+)M", report)
+    if match:
+        button, x, y = map(int, match.groups())
+        scroll = {0: 0, 64: -1, 65: 1}.get(button)
+        if scroll is not None and 1 <= x <= width and 1 <= y <= height:
+            return Mouse(y - 1, scroll)
+    return None
 
 
 def palette() -> dict[str, int]:
@@ -151,6 +181,8 @@ class Picker:
         self.side = setting(server, "key-side", "B")
         self.toggle = False
         self.next_read = 0.0
+        self.pending: deque[str | int] = deque()
+        self.mouse_tail_until = 0.0
         self.groups: dict[str, str] = {}
 
     def matches(self, row: Row) -> bool:
@@ -365,32 +397,77 @@ class Picker:
                 self.text = ""
         return False
 
+    def read_escape(self, win: curses.window, timeout: int) -> str | Mouse | None:
+        deadline = time.monotonic() + ESC_DELAY_MS / 1000
+        report = "\x1b"
+        try:
+            while len(report) < SGR_LIMIT:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                win.timeout(max(1, int(remaining * 1000)))
+                try:
+                    key = win.get_wch()
+                except curses.error:
+                    break
+                if len(report) < len(SGR_PREFIX):
+                    if key != SGR_PREFIX[len(report)]:
+                        self.pending.extend(report[1:])
+                        self.pending.append(key)
+                        return "\x1b"
+                elif key in ("M", "m"):
+                    return sgr_mouse(report[len(SGR_PREFIX):] + str(key), *win.getmaxyx())
+                elif not isinstance(key, str) or key not in "0123456789;":
+                    self.pending.append(key)
+                    return None
+                report += str(key)
+            if len(report) < len(SGR_PREFIX):
+                self.pending.extend(report[1:])
+                return "\x1b"
+            if len(report) == SGR_LIMIT:
+                self.mouse_tail_until = deadline
+            return None
+        finally:
+            win.timeout(timeout)
+
     def read_key(self, win: curses.window) -> str | int | Mouse | None:
         if time.monotonic() >= self.next_read:
             self.refresh()
         self.draw(win)
-        win.timeout(max(1, int((self.next_read - time.monotonic()) * 1000)))
+        timeout = max(1, int((self.next_read - time.monotonic()) * 1000))
+        win.timeout(timeout)
         try:
-            key = win.get_wch()
+            key = self.pending.popleft() if self.pending else win.get_wch()
+            if self.mouse_tail_until:
+                in_tail = time.monotonic() < self.mouse_tail_until
+                if in_tail and isinstance(key, str) and key in "0123456789;":
+                    return None
+                self.mouse_tail_until = 0.0
+                if in_tail and key in ("M", "m"):
+                    return None
+            if key == "\x1b" and use_sgr_mouse():
+                return self.read_escape(win, timeout)
             if key != getattr(curses, "KEY_MOUSE", None):
                 return key
+            if not WHEEL_DOWN:
+                return None
             _, _, row, _, button = curses.getmouse()
             if button == curses.BUTTON1_PRESSED:
                 return Mouse(row)
             if button == curses.BUTTON4_PRESSED:
                 return Mouse(row, -1)
-            if WHEEL_DOWN and button == WHEEL_DOWN:
+            if button == WHEEL_DOWN:
                 return Mouse(row, 1)
             return None
         except curses.error:
             return None
 
     def loop(self, win: curses.window) -> None:
-        setup_screen()
-        while True:
-            key = self.read_key(win)
-            if key is not None and self.key(key):
-                return
+        with setup_screen():
+            while True:
+                key = self.read_key(win)
+                if key is not None and self.key(key):
+                    return
 
 
 def run(server: Server, client: Client, mode: str) -> None:

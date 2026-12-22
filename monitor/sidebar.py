@@ -388,7 +388,10 @@ def run(server: Server, session: str, nonce: str) -> None:
             return
 
     def loop(screen: curses.window) -> None:
-        setup_screen()
+        with setup_screen():
+            watch(screen)
+
+    def watch(screen: curses.window) -> None:
         picker = None
         fmt = server.guard + " #{window_id} #{" + name + "}"
         while True:

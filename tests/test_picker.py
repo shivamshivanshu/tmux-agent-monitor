@@ -1,7 +1,10 @@
 import curses
 import os
 import time
+import unittest
+from contextlib import redirect_stdout
 from dataclasses import replace
+from io import StringIO
 from unittest.mock import Mock, patch
 
 from monitor import inventory, labels, navigate, picker, sidebar
@@ -9,6 +12,83 @@ from monitor.inventory import clients
 from monitor.model import Event, Phase
 from monitor.tmux import Server, TmuxError
 from tests.support import TmuxTest, eventually
+
+
+class MouseInputTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.panel = picker.Picker(Mock(), Mock(), "session")
+        self.panel.colors = {}
+        self.panel.next_read = time.monotonic() + 5
+        self.win = Mock()
+        self.win.getmaxyx.return_value = (4, 10)
+        self.enterContext(patch.object(picker, "WHEEL_DOWN", 0))
+        self.enterContext(patch.object(curses, "curs_set"))
+        self.enterContext(patch.object(curses, "set_escdelay"))
+        self.mask = self.enterContext(patch.object(curses, "mousemask"))
+        self.output = self.enterContext(redirect_stdout(StringIO()))
+
+    def read(self) -> str | int | picker.Mouse | None:
+        return self.panel.read_key(self.win)
+
+    def test_native_wheel(self) -> None:
+        self.win.get_wch.return_value = curses.KEY_MOUSE
+        with patch.object(picker, "WHEEL_DOWN", 1 << 21), patch.object(curses, "mouseinterval"), \
+                patch.object(curses, "getmouse", return_value=(0, 1, 3, 0, picker.WHEEL_DOWN)), picker.setup_screen():
+            self.mask.assert_called_once_with(curses.BUTTON1_PRESSED | curses.BUTTON4_PRESSED | picker.WHEEL_DOWN)
+            self.assertEqual(self.read(), picker.Mouse(3, 1))
+        self.assertEqual(self.output.getvalue(), "")
+
+    def test_legacy_mouse_cleanup(self) -> None:
+        for error in (None, RuntimeError):
+            self.output.seek(0)
+            self.output.truncate()
+            self.win.get_wch.side_effect = error or iter("q")
+            if error:
+                with self.assertRaises(error):
+                    self.panel.loop(self.win)
+            else:
+                self.panel.loop(self.win)
+            self.assertEqual(self.output.getvalue(), "\x1b[?1000h\x1b[?1006h\x1b[?1006l\x1b[?1000l")
+            self.mask.assert_not_called()
+
+    def test_sgr_press_and_ignored_reports(self) -> None:
+        for report, expected in (("0;10;4M", picker.Mouse(3)), ("64;1;1M", picker.Mouse(0, -1)),
+                                 ("65;9;4M", picker.Mouse(3, 1)), ("0;1;1m", None),
+                                 ("0;11;1M", None), ("64;1;0M", None), ("0;1;5M", None),
+                                 ("0;0;1M", None), (";1;1M", None), ("68;1;2M", None)):
+            with self.subTest(report=report):
+                self.win.get_wch.side_effect = iter("\x1b[<" + report + "q")
+                self.win.timeout.reset_mock()
+                self.assertEqual(self.read(), expected)
+                self.assertEqual(self.win.timeout.call_args, self.win.timeout.call_args_list[0])
+                self.assertEqual(self.read(), "q")
+
+    def test_failed_probe_preserves_keys(self) -> None:
+        for keys, expected in (("\x1bq", ["\x1b", "q"]), ("\x1b[q", ["\x1b", "[", "q"]),
+                               (["\x1b", curses.error, "q"], ["\x1b", "q"]),
+                               (["\x1b", "[", "<", curses.error, "q"], [None, "q"]),
+                               ("\x1b[<0;2q", [None, "q"]), ("\x1b[<;\x1b[<0;1;1M", [None, picker.Mouse(0)])):
+            with self.subTest(keys=keys):
+                self.win.get_wch.side_effect = iter(keys)
+                self.assertEqual([self.read() for _ in expected], expected)
+
+    def test_overlong_report_does_not_swallow_later_typing(self) -> None:
+        self.win.get_wch.side_effect = iter("\x1b[<" + "0" * 29 + "7m")
+        with patch.object(picker, "time") as clock:
+            clock.monotonic.return_value = 1.0
+            self.assertIsNone(self.read())
+            clock.monotonic.return_value = 1.026
+            self.assertEqual(self.read(), "7")
+            self.assertEqual(self.read(), "m")
+
+    @patch("monitor.picker.time.monotonic", return_value=1.0)
+    def test_overlong_then_valid_report(self, clock: Mock) -> None:
+        self.win.get_wch.side_effect = iter("\x1b[<" + "0" * 29 + ";1;1M\x1b[<65;2;2M")
+        self.assertIsNone(self.read())
+        self.assertEqual(self.win.get_wch.call_count, 32)
+        for _ in ";1;1M":
+            self.assertIsNone(self.read())
+        self.assertEqual(self.read(), picker.Mouse(1, 1))
 
 
 class PickerTest(TmuxTest):
@@ -109,6 +189,13 @@ class PickerTest(TmuxTest):
         self.c.send(b"\x1b[<65;26;7M\r")
         eventually(lambda: not self.overlay())
         self.assertEqual(clients(self.server)[0].pane, "%1")
+
+    def test_popup_wheel_up_returns_to_waiting_agent(self) -> None:
+        self.prepare_mouse_list()
+        self.popup(b"\x02G", b"RUN")
+        self.c.send(b"j\x1b[<64;26;7M\r")
+        eventually(lambda: not self.overlay())
+        self.assertEqual(clients(self.server)[0].pane, "%2")
 
     def test_mouse_targets_only_displayed_live_rows(self) -> None:
         self.s.agent("codex", "fixture", "%1")
