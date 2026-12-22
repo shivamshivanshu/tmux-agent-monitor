@@ -386,12 +386,31 @@ Both run the diagnostic probe. Linux runs the full suite, and macOS checks
 process detection, TPM startup and navigation. To exercise the polling
 fallback locally, put tmux 3.7b first on `PATH` before running the tests.
 
-`python3 -m tests.burst` fires the hooks of eight simulated agents at once and
-checks that every mark settles. Run it alone after changing hook delivery.
+After changing hook delivery, run both burst tests separately. Each launches
+eight simulated agents and checks that their pane marks settle after each
+wave. The default gives each hook its own session. The second run keeps
+hooks on their agent's terminal.
 
-See [benchmarks](docs/benchmarks.md) for the measurement procedure, timings
-and CPU overhead. The scanner uses procfs on Linux. On macOS it uses system ps and libproc.
-The macOS adapter and SSH latency have not been verified.
+```sh
+python3 -m tests.burst
+python3 -m tests.burst --attached
+```
+
+For a live Codex check, compare a manual approval with the same request
+under `--approve-for-me`. Only the manual request should show WAIT.
+With [monitor alerts](docs/wezterm.md#optional-alerts) enabled, hold the
+manual request past the one-second grace period and check for one toast.
+Interrupt the turn and confirm IDLE, then submit a new prompt and confirm RUN.
+
+The [manual resume test](tests/test_resume.py) can time out waiting four
+seconds for the resumed command when ten copies run concurrently. The cause
+is unknown. To reproduce the single-test baseline, run
+`python3 -m unittest tests.test_resume.Manual.test_empty_live_picker_and_literal_cwd`.
+
+See [benchmarks](docs/benchmarks.md) for the measurement procedure and
+historical timings. The scanner uses procfs on Linux and `ps` and libproc
+on macOS. Both burst modes passed on macOS with tmux 3.8a and Python 3.14.
+SSH latency remains unmeasured.
 
 ## Python development checks
 
