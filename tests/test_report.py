@@ -196,7 +196,7 @@ class Reports(unittest.TestCase):
 AGENT = """\
 import os, subprocess, sys
 from pathlib import Path
-if len(sys.argv) > 1:
+if sys.argv[1:] == ["exec"]:
     subprocess.run([sys.executable, "-c", sys.stdin.read()], check=True)
 else:
     print("fixture", flush=True)
@@ -214,10 +214,10 @@ def touch_before_lock(marker: Path) -> str:
 
 
 class Delivery(TmuxTest):
-    def agent(self, kind: str = "codex", pane: str = "%0") -> None:
+    def agent(self, kind: str = "codex", pane: str = "%0", *flags: str) -> None:
         script = self.s.home / kind
         script.write_text(AGENT)
-        self.s.respawn_agent(pane, sys.executable, str(script), ready="fixture")
+        self.s.respawn_agent(pane, sys.executable, str(script), *flags, ready="fixture")
 
     def launch(self, event: str, pane: str = "%0", agent: str = "codex", prefix: str = "") -> Path:
         code = (f"import sys; sys.path.insert(0, {str(ROOT)!r}); from monitor.report import submit; "
@@ -279,6 +279,19 @@ class Delivery(TmuxTest):
                         state = codec.decode(self.get("record"))
                         self.assertEqual(state.rule, terminal.lower())
                         self.assertEqual(state.mark, "" if detached else "D")
+
+    def test_automatic_review_does_not_open_an_attention_episode(self) -> None:
+        self.s.run("set", "-s", "@am_epoch", EPOCH, ";", "set", "-s", "@am_queued", "1")
+        server = Server.connect(self.s.socket)
+        self.agent("codex", "%0", "--approve-for-me", "--search")
+        with server.writer():
+            for event, turn, mark in [("UserPromptSubmit", "a", "R"), ("PermissionRequest", "a", "R"),
+                                      ("Interrupt", "a", ""), ("UserPromptSubmit", "b", "R"),
+                                      ("PermissionRequest", "b", "R"), ("PostToolUse", "b", "R"),
+                                      ("Stop", "b", "D")]:
+                self.hook("codex", event, detached=True, turn_id=turn)
+                scan.reconcile(server, "event")
+                self.assertEqual(self.get("mark"), mark, event)
 
     def test_claude_question_label_and_failed_tool_progress(self) -> None:
         self.s.run("set", "-s", "@am_epoch", EPOCH, ";", "set", "-s", "@am_queued", "1")

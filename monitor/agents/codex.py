@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+
 from ..model import Event, Kind, WaitReason
 
 KIND: Kind = Kind.CODEX
@@ -19,23 +21,45 @@ COMMANDS = {"exec", "e", "app-server", "mcp-server", "review", "login", "logout"
 
 VALUE_OPTIONS = {"-c", "--config", "-m", "--model", "-C", "--cd", "-a", "--ask-for-approval",
                  "-s", "--sandbox", "-p", "--profile", "--add-dir", "--enable", "--disable",
-                 "--local-provider", "--image", "-i", "--remote", "--remote-auth-token-env"}
+                 "--local-provider", "--image", "-i", "--remote", "--remote-auth-token-env", "--env"}
 
 
-def wait_reason(payload: dict) -> WaitReason | None:
-    return WaitReason.APPROVAL
-
-
-def is_headless(flags: list[str]) -> bool:
+def options(flags: list[str]) -> Iterator[tuple[str, str]]:
     args = iter(flags)
     for arg in args:
         if arg == "--":
             break
-        if arg in VALUE_OPTIONS:
-            next(args, None)
-        elif not arg.startswith("-"):
-            return arg in COMMANDS
-    return False
+        key, sep, value = arg.partition("=")
+        if key in VALUE_OPTIONS:
+            yield key, value if sep else next(args, "")
+        elif arg.startswith("-c") and len(arg) > 2:
+            yield "-c", arg[2:]
+        else:
+            yield arg, ""
+
+
+def automatic_review(flags: list[str]) -> bool:
+    automatic = False
+    for key, value in options(flags):
+        if key == "--approve-for-me":
+            automatic = True
+        elif key in ("-c", "--config"):
+            name, _, reviewer = value.partition("=")
+            if name.strip() == "approvals_reviewer":
+                mode = reviewer.strip()
+                automatic = any(mode in (name, f'"{name}"', f"'{name}'")
+                                for name in ("auto_review", "guardian_subagent"))
+    return automatic
+
+
+def wait_reason(payload: dict) -> WaitReason | None:
+    from ..process import hook_flags
+
+    return None if automatic_review(hook_flags(KIND)) else WaitReason.APPROVAL
+
+
+def is_headless(flags: list[str]) -> bool:
+    return next((key in COMMANDS for key, _ in options(flags) if not key.startswith("-")), False)
 
 
 def resume_command(chat_id: str) -> list[str]:

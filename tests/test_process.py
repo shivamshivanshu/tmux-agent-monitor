@@ -17,6 +17,7 @@ from monitor.process import (
     bsd_snapshot,
     candidates_by_root,
     darwin_process,
+    hook_flags,
     identify,
     parse_stat,
     recognize,
@@ -61,6 +62,23 @@ class ProcessTest(TestCase):
             ps.side_effect = [subprocess.CalledProcessError(1, "ps"), {10: survivor}]
             self.assertEqual(snapshot([first, second]), {10: survivor})
             ps.assert_called_with()
+
+    def test_hook_flags_require_a_stable_nearest_launcher(self) -> None:
+        hook = Process(30, 20, 30, "0", -1, "S", "300", "agent-monitor")
+        shell = replace(hook, pid=20, parent=10, name="dash")
+        agent = replace(hook, pid=10, parent=1, name="codex")
+        args = [["/bin/sh", "agent-monitor", "--am-hook"], ["sh", "-lc", "dispatch"], ["codex", "--approve-for-me"]]
+        with (patch.object(sys, "platform", "linux"), patch("monitor.process.os.getppid", return_value=30),
+              patch("monitor.process.linux_stat") as stat, patch("monitor.process.linux_arguments") as read):
+            for current, expected in [(agent, ["--approve-for-me"]), (replace(agent, start="301"), [])]:
+                stat.side_effect = [hook, hook, shell, shell, agent, current]
+                read.side_effect = args
+                self.assertEqual(hook_flags(Kind.CODEX), expected)
+            stat.side_effect = [hook, hook, replace(shell, name="claude"), replace(shell, name="claude")]
+            read.side_effect = [args[0], ["claude", "--approve-for-me"]]
+            self.assertEqual(hook_flags(Kind.CODEX), [])
+            stat.side_effect = PermissionError
+            self.assertEqual(hook_flags(Kind.CODEX), [])
 
     def test_exact_match_and_ancestry(self) -> None:
         tty = "null" if sys.platform == "darwin" else str(os.stat("/dev/null").st_rdev)

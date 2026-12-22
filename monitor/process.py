@@ -12,7 +12,7 @@ from .codec import digest_id
 from .model import Absent, Identity, Kind, PaneRef, Unknown
 
 NAMES = {kind.value: kind for kind in Kind}
-INTERPRETER = re.compile(r"(?:python(?:3(?:\.\d+)?)?|node|bash|sh|zsh)")
+INTERPRETER = re.compile(r"(?:python(?:3(?:\.\d+)?)?|node|bash|dash|sh|zsh)")
 VERSION = re.compile(r"\d+\.\d+\.\d+")
 INFORMATIONAL = {"--version", "-V", "-h", "--help"}
 UNREADABLE = "unreadable"
@@ -58,39 +58,94 @@ def native_kind(pid: int, name: str) -> Kind | None:
     return NAMES.get(name)
 
 
-def recognize(proc: Process, args: list[str]) -> Process:
+def agent_launch(pid: int, name: str, args: list[str]) -> tuple[Kind, str, list[str]] | None:
     if not args:
-        return proc
-    name = os.path.basename(proc.name)
-    evidence = "native"
+        return None
+    name = os.path.basename(name)
     if is_interpreter(name):
         if len(args) < 2 or args[1].startswith("-"):
-            return proc
-        name = os.path.basename(args[1]).removesuffix(".js")
-        args = args[1:]
-        evidence = "script"
-        kind = NAMES.get(name)
-    else:
-        kind = native_kind(proc.pid, name)
-    if not kind:
+            return None
+        kind = NAMES.get(os.path.basename(args[1]).removesuffix(".js"))
+        return (kind, "script", args[2:]) if kind else None
+    kind = native_kind(pid, name)
+    return (kind, "native", args[1:]) if kind else None
+
+
+def recognize(proc: Process, args: list[str]) -> Process:
+    launch = agent_launch(proc.pid, proc.name, args)
+    if not launch:
         return proc
-    flags = args[1:]
+    kind, evidence, flags = launch
     if INFORMATIONAL.intersection(flags) or AGENTS[kind].is_headless(flags):
         return replace(proc, headless=True)
     return replace(proc, kind=kind, evidence=evidence)
 
 
-def linux_process(base: Path) -> Process:
+def linux_stat(base: Path) -> Process:
     if base.stat().st_uid != os.getuid():
         raise PermissionError("different user")
-    proc = parse_stat((base / "stat").read_text(errors="replace"))
+    return parse_stat((base / "stat").read_text(errors="replace"))
+
+
+def linux_arguments(base: Path) -> list[str]:
+    with (base / "cmdline").open("rb") as command:
+        raw = command.read(32769)
+    if len(raw) > 32768:
+        raise PermissionError("incomplete arguments")
+    return os.fsdecode(raw).rstrip("\0").split("\0")
+
+
+def linux_process(base: Path) -> Process:
+    proc = linux_stat(base)
     if proc.state not in "ZX" and is_candidate(proc.name):
-        with (base / "cmdline").open("rb") as command:
-            raw = command.read(32769)
-        if len(raw) > 32768:
-            raise PermissionError("incomplete arguments")
-        proc = recognize(proc, os.fsdecode(raw).rstrip("\0").split("\0"))
+        proc = recognize(proc, linux_arguments(base))
     return proc
+
+
+def hook_process(pid: int) -> tuple[str, int, list[str]] | None:
+    if sys.platform == "darwin":
+        info = darwin.info(pid)
+        if not info or info.ruid != os.getuid() or not is_candidate(info.name):
+            return None
+        args = darwin.arguments(pid)
+        current = darwin.info(pid)
+        if not args or not current or current.start != info.start:
+            return None
+        return info.name, info.parent, args
+    base = Path("/proc") / str(pid)
+    proc = linux_stat(base)
+    # Linux reports the script name for an exec through its shebang.
+    if proc.name != "agent-monitor" and not is_candidate(proc.name):
+        return None
+    args = linux_arguments(base)
+    if not args or linux_stat(base).start != proc.start:
+        return None
+    return proc.name, proc.parent, args
+
+
+def hook_flags(kind: Kind) -> list[str]:
+    """Look through at most two command wrappers. Unknown launches keep alerts enabled."""
+    try:
+        # bin/agent-monitor stays alive to swallow hook failures.
+        launcher = hook_process(os.getppid())
+        if not launcher or launcher[2][2:3] != ["--am-hook"]:
+            return []
+        pid = launcher[1]
+        for _ in range(3):
+            caller = hook_process(pid)
+            if not caller:
+                break
+            name, parent, args = caller
+            launch = agent_launch(pid, name, args)
+            if launch:
+                agent, _, flags = launch
+                return flags if agent == kind else []
+            if not is_interpreter(name) or len(args) < 2 or args[1] not in ("-c", "-lc"):
+                break
+            pid = parent
+    except OSError, ValueError, IndexError:
+        pass
+    return []
 
 
 def linux_tree(root: int) -> dict[int, Process]:

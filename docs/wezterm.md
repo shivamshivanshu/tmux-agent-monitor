@@ -44,7 +44,7 @@ bin/agent-monitor alerts restore-hooks
 
 `off` stops monitor alerts. It leaves hook ownership unchanged. Detach, publishing off for the recipient, reload or disable also revoke the destination. After handoff, hooks stay silent until `restore-hooks`, which also stops monitor alerts and works after disable. Hooks outside tmux are unaffected. Use `off` before selecting another client. A new server starts with the original hook routing.
 
-Delivery is best effort. An uncertain identity, monitoring gap of 30 seconds, busy terminal or interrupted send can suppress a request. The monitor never retries a toast, but a request it could not verify in time stays due for the next check. Codex may approve a request automatically. If the next progress event is late or missing, the monitor can still notify you. Use a trusted terminal path, since terminal escapes do not authenticate senders.
+Delivery is best effort. An uncertain identity, monitoring gap of 30 seconds, busy terminal or interrupted send can suppress a request. The monitor never retries a toast, but a request it could not verify in time stays due for the next check. The hook filters [explicit Codex automatic review](../README.md#codex-automatic-review) before WAIT or either alert route. Automatic review selected only in settings can still trigger a toast. Use a trusted terminal path, since terminal escapes do not authenticate senders.
 
 ## Wire format
 

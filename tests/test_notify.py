@@ -6,6 +6,7 @@ import pty
 import select
 import shutil
 import subprocess
+import sys
 import termios
 import time
 import unittest
@@ -132,6 +133,28 @@ def submit(agent, event, session, turn, reason, *, top_level, revision):
         self.assertFalse(nested.top_level)
         self.assertFalse(parse([], json.dumps(dict(ASK, agent_type="worker")).encode()).top_level)
         self.assertFalse(parse(["--agent", "codex"], json.dumps(dict(PERMISSION, subagent_id="a")).encode()).top_level)
+
+    def test_codex_review_mode_filters_both_toast_and_report(self) -> None:
+        launcher = self.s.home / "codex"
+        launcher.write_text(f"import subprocess; subprocess.run({[str(self.entry), '--agent', 'codex']!r}, check=True)")
+        for flags, automatic in [
+            (["--approve-for-me"], True),
+            (["-c", 'approvals_reviewer="auto_review"'], True),
+            (["--config=approvals_reviewer=auto_review"], True),
+            (["-c", "approvals_reviewer='guardian_subagent'"], True),
+            (["-c", "approvals_reviewer=auto_review", "-c", "approvals_reviewer=user"], False),
+            (["--", "--approve-for-me"], False),
+            (["--model", "--approve-for-me"], False),
+            (["explain --approve-for-me"], False),
+            ([], False),
+        ]:
+            with self.subTest(flags=flags):
+                self.calls.write_text("")
+                command = [sys.executable, str(launcher), *flags]
+                stdout = self.invoke(command, PERMISSION, self.output)
+                self.assertEqual(bool(self.calls.read_text()), not automatic)
+                self.assertEqual(stdout, b"" if automatic else json.dumps(
+                    {"terminalSequence": CODEX_OSC.decode()}).encode() + b"\n")
 
     def test_legacy_request_toasts_without_reporting(self) -> None:
         stdout = self.invoke(["python3", str(self.entry)], {"message": "Approve?"}, self.output)

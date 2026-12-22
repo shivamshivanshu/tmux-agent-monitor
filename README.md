@@ -209,7 +209,7 @@ in [Claude's manifest](plugins/claude/hooks/hooks.json) and
 | `PostToolUse`, Claude `PostToolUseFailure` | Resume RUN within an open turn |
 | Claude `PermissionRequest` for `AskUserQuestion` | WAIT for an answer at once, without a toast |
 | Claude `Notification` with `permission_prompt` or `elicitation_dialog` | WAIT for permission or an answer, unless already waiting |
-| Codex `PermissionRequest` | WAIT for approval |
+| Codex `PermissionRequest` | WAIT for approval unless launched with explicit automatic review |
 | `Stop` | Return to IDLE, showing DONE for an unseen completion |
 | `Interrupt` | Return to IDLE without DONE |
 | `SessionEnd` | Release the matching session and clear its status |
@@ -225,9 +225,7 @@ a permission prompt shows WAIT after that delay. Claude reports nothing when
 you approve a tool. A late approval therefore keeps WAIT until the tool ends.
 A background subagent that asks after the main turn has ended is not shown.
 
-Claude's `Notification` and Codex's `PermissionRequest` send an OSC 9 toast by default. Codex may approve a
-request automatically. A subsequent progress or terminal event clears WAIT,
-but a notification may already have been sent.
+Claude's `Notification` and Codex's `PermissionRequest` send an OSC 9 toast by default.
 
 Toasts go directly to the attached tmux client's terminal or to the controlling
 terminal outside tmux. They include the working directory basename and message
@@ -241,6 +239,20 @@ restart the agents. Disable and reload the monitor to clear outstanding status. 
 the tmux monitor alone leaves hook ownership unchanged. If you handed off
 alerts to the monitor, use `bin/agent-monitor alerts restore-hooks` to resume
 hook notifications.
+
+### Codex automatic review
+
+Codex reports a permission request before deciding who reviews it. When you
+launch with `codex --approve-for-me` or `codex -c 'approvals_reviewer="auto_review"'`,
+the monitor ignores approval requests for that process. The pane stays RUN
+and neither the hook nor the monitor sends an approval toast. Other events,
+including `Interrupt`, still work. This only affects display and notifications.
+
+The monitor checks launch arguments, never transcripts or screen contents.
+If the launch is unreadable or automatic review comes only from configuration
+or policy, requests still show WAIT and can notify. Codex may change reviewers
+within a process, including when switching conversations. Restart with the
+appropriate flags when changing modes or a real prompt could go unannounced.
 
 ## Agent feed v1
 

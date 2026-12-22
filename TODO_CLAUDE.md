@@ -2,7 +2,7 @@
 
 Stress tested on 2026-12-22 with Claude Code 2.1.354, tmux 3.8a and macOS.
 All Claude bugs found then are fixed. Nothing here is open for Codex: its report moved to
-[TODO.md](TODO.md#open-for-codex).
+[TODO.md](TODO.md#codex-verification).
 
 ## Done
 
