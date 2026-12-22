@@ -2,7 +2,6 @@
 
 mode=cli
 case ${0##*/} in
-    agent-monitor-launch) mode=launch ;;
     agent-monitor-restore) mode=restore ;;
     agent-monitor-resurrect) mode=resurrect ;;
     *)
@@ -31,11 +30,6 @@ fail() {
     printf '%s\n' "$message" >&2
     case $mode in
         tpm) [ -z "$socket" ] || query display-message -l "$message" >/dev/null ;;
-        launch)
-            case ${SHELL-} in
-                /*) if [ -f "$SHELL" ] && [ -x "$SHELL" ]; then exec "$SHELL" -l; fi ;;
-            esac
-            exec /bin/sh -l ;;
     esac
     exit 1
 }
@@ -90,7 +84,7 @@ esac
 if [ ! -f "$python" ] || [ ! -x "$python" ]; then fail "Python is not executable"; fi
 
 case $mode:$action in
-    launch:*|tpm:*|cli:install)
+    tpm:*|cli:install)
         check='import sys; print("ok" if sys.version_info >= (3, 14) else sys.version.split()[0])'
         result=$("$python" -IS -c "$check" </dev/null 2>/dev/null) || fail "Cannot start Python"
         case $result in

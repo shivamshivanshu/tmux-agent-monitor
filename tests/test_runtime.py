@@ -163,7 +163,7 @@ class RuntimeTest(TmuxTest):
         self.assertEqual({key for key, cmd in keys.items() if "agent-monitor" in cmd}, set("AJKQ"))
         self.assertNotIn("agent-monitor", self.s.run("show-hooks", "-g", "client-resized"))
 
-    def test_tpm_failure_and_live_launch_shell(self) -> None:
+    def test_tpm_failure_is_reported(self) -> None:
         broken = self.s.home / "broken"
         broken.write_text("#!/bin/sh\nexit 42\n")
         broken.chmod(0o700)
@@ -176,10 +176,6 @@ class RuntimeTest(TmuxTest):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("3.14+", result.stderr)
                 self.assertIn("3.14+", self.s.run("show-messages"))
-                self.s.run("respawn-pane", "-kt", "%0", str(CLI.with_name("agent-monitor-launch")), "invalid", "0")
-                self.s.capture_until("%0", PYTHON)
-                self.s.run("send-keys", "-t", "%0", "echo SHELL-$$", "Enter")
-                self.s.capture_until("%0", "SHELL-" + self.s.run("display", "-p", "#{pane_pid}"))
 
     def test_cached_and_current_dispatchers_select_runtime_and_preserve_stdin(self) -> None:
         for command in (("python3", "-IS", HOOK), ("sh", DISPATCH)):

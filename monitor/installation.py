@@ -52,7 +52,7 @@ def _valid(data: dict) -> bool:
         and isinstance(data.get("session_side", False), bool)
         and _strings(data.get("warnings", []))
         and isinstance(entry, dict) and (not entry or "path" in entry)
-        and all(_pair(entry[k]) for k in ("path", "key", "restore", "manual") if k in entry)
+        and all(_pair(entry[k]) for k in ("path", "key", "restore", "manual", "hook") if k in entry)
     )
 
 

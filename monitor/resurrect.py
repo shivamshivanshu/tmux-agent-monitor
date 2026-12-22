@@ -4,12 +4,13 @@ import re
 import shlex
 import signal
 import subprocess
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import inventory, resume, schedule, sidebar
+from . import inventory, process, resume, schedule, sidebar
 from .installation import manifest, setting
+from .model import Kind
 from .tmux import Server, TmuxError
 
 WRAPPER = Path(schedule.CLI).with_name("agent-monitor-resurrect")
@@ -49,20 +50,19 @@ def registration(server: Server) -> Registration:
     result = {"path": [script, str(WRAPPER)]}
     if binding(server) == script:
         result["key"] = [script, MANUAL]
-    if resume.mode(server) == "auto":
-        from .restore import compatible
-        restore_path = Path(script).with_name("restore.sh")
-        if (server.call("show", "-gqv", RESTORE_OPTION) == str(restore_path)
-                and executable(RESTORE) and compatible(restore_path)):
-            result["restore"] = [str(restore_path), str(RESTORE)]
-            if binding(server, "C-r") == str(restore_path):
-                result["manual"] = [str(restore_path), RESTORE_KEY]
+    result["hook"] = ["", resume.HOOK]
+    restore_path = Path(script).with_name("restore.sh")
+    if (executable(restore_path) and executable(RESTORE)
+            and server.call("show", "-gqv", RESTORE_OPTION) == str(restore_path)):
+        result["restore"] = [str(restore_path), str(RESTORE)]
+        if binding(server, "C-r") == str(restore_path):
+            result["manual"] = [str(restore_path), RESTORE_KEY]
     return result
 
 
 def apply(server: Server, entry: Registration, *, undo: bool = False) -> None:
     before, after = (1, 0) if undo else (0, 1)
-    for field, option in (("path", OPTION), ("restore", RESTORE_OPTION)):
+    for field, option in (("path", OPTION), ("restore", RESTORE_OPTION), ("hook", resume.HOOK_OPTION)):
         path = entry.get(field)
         if path and server.call("show", "-gqv", option) == path[before]:
             server.publish(shlex.join(["set", "-g", option, path[after]]))
@@ -72,7 +72,29 @@ def apply(server: Server, entry: Registration, *, undo: bool = False) -> None:
             server.publish(shlex.join(["bind-key", "-T", "prefix", name, "run-shell", key[after]]))
 
 
-def diagnose(server: Server, entry: Registration | None, mode: str) -> list[str]:
+def reopens(entry: str, command: str) -> bool:
+    return entry[1:] in command if entry.startswith("~") else command.startswith(entry + " ")
+
+
+def resume_issues(server: Server) -> list[str]:
+    if server.call("show", "-gqv", resume.HOOK_OPTION) != resume.HOOK:
+        return [f"chat resume unavailable, clear {resume.HOOK_OPTION} and reload the monitor"]
+    try:
+        entries = shlex.split(server.call("show", "-gqv", "@resurrect-processes"))
+    except ValueError:
+        return ["chat resume unavailable, check the quotes in @resurrect-processes"]
+    issues = []
+    for kind in Kind:
+        command = resume.resume_command(server, kind)
+        matches = [entry for entry in entries if reopens(entry.partition("->")[0], command)]
+        if not matches and entries != [":all:"]:
+            issues.append(f"{kind} chats stay closed, add {command.split()[0]} to @resurrect-processes")
+        issues.extend(f"{entry} in @resurrect-processes replaces the saved {kind} chat"
+                      for entry in matches if "->" in entry)
+    return issues or ["chat resume on"]
+
+
+def diagnose(server: Server, entry: Registration | None) -> list[str]:
     if not entry or not supported(Path(entry["path"][0])) or entry["path"][1] != str(WRAPPER):
         return ["save protection unavailable, check the wrapper and load tmux-resurrect before the monitor"]
     lines = []
@@ -82,17 +104,11 @@ def diagnose(server: Server, entry: Registration | None, mode: str) -> list[str]
         lines.append("prefix C-s bypasses save protection, check the manual save binding")
     if not lines:
         lines.append("save protection active for prefix C-s and continuum")
-    if mode == "auto":
-        from .restore import compatible, compatible_options
-        if "restore" not in entry or not compatible(Path(entry["restore"][0])):
-            lines.append("automatic restore unavailable, check tmux-resurrect version and reload")
-        elif not compatible_options(server):
-            lines.append("automatic restore bypassed, check default-command and restore hooks")
-        else:
-            if "manual" not in entry or binding(server, "C-r") != RESTORE_KEY:
-                lines.append("prefix C-r bypasses automatic restore")
-            if server.call("show", "-gqv", RESTORE_OPTION) != str(RESTORE):
-                lines.append("continuum bypasses automatic restore")
+    if "restore" not in entry or server.call("show", "-gqv", RESTORE_OPTION) != str(RESTORE):
+        lines.append("continuum bypasses restore protection, reload the monitor after tmux-resurrect")
+    if "manual" not in entry or binding(server, "C-r") != RESTORE_KEY:
+        lines.append("prefix C-r bypasses restore protection, check the manual restore binding")
+    lines.extend(resume_issues(server))
     return lines
 
 
@@ -217,53 +233,50 @@ def recover(server: Server, fd: int, focus: list[Focus]) -> None:
                 restore(current, focus)
 
 
+def hide(server: Server, gate: ExitStack, fd: int) -> None:
+    active = panels(server)
+    focus = remember(server, active)
+    gate.callback(recover, server, fd, focus)
+    temporary = " ".join(f"{f.client}:{f.session}:{f.window}.{f.work}" for f in focus if f.panel)
+    server.publish(shlex.join(["set", "-s", "@am_save_views", temporary]) if temporary
+                   else "set -su @am_save_views")
+    sidebar.cleanup(server, reload=True, panels=active)
+    if launches(server) or any(value != "on" for _, value in sidebar.entries(server)):
+        raise TmuxError("incomplete panel removal")
+
+
 def save(server: Server, args: list[str], timeout: float = 90) -> int:
     with ExitStack() as gate:
         with server.writer():
             fd = gate.enter_context(server.save_lock())
             script = original(server, bool(args))
-            ticket = ""
-            if resume.mode(server) != "off":
-                try:
-                    ticket = resume.begin(protected=True)
-                except resume.ERRORS:
-                    pass
-            active = panels(server)
-            focus = remember(server, active)
-            gate.callback(recover, server, fd, focus)
-            temporary = " ".join(f"{f.client}:{f.session}:{f.window}.{f.work}" for f in focus if f.panel)
-            server.publish(shlex.join(["set", "-s", "@am_save_views", temporary]) if temporary
-                           else "set -su @am_save_views")
-            sidebar.cleanup(server, reload=True, panels=active)
-            if launches(server) or any(value != "on" for _, value in sidebar.entries(server)):
-                raise TmuxError("incomplete panel removal")
+            hide(server, gate, fd)
             if not server.current() or script != original(server, bool(args)):
                 raise TmuxError("save registration changed")
-        if ticket:
-            from .restore import compatible, directory, layout
-            try:
-                before = resume.collect(server)
-                folder = directory(server)
-                modified = folder.stat().st_mtime_ns if folder.exists() else None
-            except resume.ERRORS:
-                ticket = ""
-        status = run(script, args, fd, timeout)
-        if ticket and not status:
-            try:
-                binding = ""
-                stamp = 0
-                try:
-                    stamp = folder.stat().st_mtime_ns
-                    if (compatible(script.with_name("restore.sh")) and directory(server) == folder
-                            and stamp != modified):
-                        binding = layout(folder, {k: v[1] for k, v in before.layout.panes.items()})
-                except resume.ERRORS:
-                    pass
-                if script == original(server, bool(args)):
-                    resume.publish(server, ticket, before, binding, stamp)
-            except resume.ERRORS:
-                pass
-        return status
+        return run(script, args, fd, timeout)
+
+
+def busy_alone(server: Server) -> bool:
+    hidden = launches(server)
+    work = [ref for ref in inventory.read(server) if ref.pane not in hidden]
+    if len(work) != 1:
+        return False
+    ref, = work
+    root = (process.snapshot(work) or process.snapshot(work)).get(ref.root)
+    shell = Path(server.call("show", "-gv", "default-shell")).name
+    idle = root and root.name == shell and root.foreground == root.group
+    return not idle or bool(server.call("display", "-pt", ref.pane, "#{pane_start_command}"))
+
+
+def restore_layout(server: Server, quiet: bool, timeout: float = 90) -> int:
+    with ExitStack() as gate:
+        with server.writer():
+            fd = gate.enter_context(server.save_lock())
+            script = original(server, quiet, restoring=True)
+            with suppress(OSError, TmuxError, ValueError):
+                if not busy_alone(server):
+                    hide(server, gate, fd)
+        return run(script, [], fd, timeout)
 
 
 def main(args: list[str]) -> int:
@@ -271,5 +284,14 @@ def main(args: list[str]) -> int:
         return 2
     try:
         return save(Server.connect(), args)
+    except OSError, TmuxError, ValueError, KeyError, TypeError:
+        return 1
+
+
+def main_restore(args: list[str]) -> int:
+    if args not in ([], ["--manual"]):
+        return 2
+    try:
+        return restore_layout(Server.connect(), not args)
     except OSError, TmuxError, ValueError, KeyError, TypeError:
         return 1

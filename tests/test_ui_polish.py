@@ -1,8 +1,7 @@
-from types import SimpleNamespace
 from unittest.mock import patch
 
-from monitor import inventory, labels, picker, resume, scan, wezterm
-from monitor.model import Event, Kind
+from monitor import inventory, labels, picker, scan, wezterm
+from monitor.model import Event
 from monitor.tmux import Server
 from tests.support import TmuxTest
 
@@ -53,25 +52,6 @@ class PanelTest(TmuxTest):
         panel.key("\t")
         panel.refresh()
         self.assertEqual(panel.selected.name, "first review")
-
-    def test_saved_view_only_opens_the_selected_chat_from_the_keyboard(self) -> None:
-        self.s.run("set", "-g", "@agent-monitor-resume", "manual")
-        panel = picker.Picker(self.server, self.client, "wide")
-        chats = tuple(resume.Chat(Kind.CODEX, str(i), "/tmp", "first", i, 0) for i in range(2))
-        snapshot = resume.Snapshot(resume.generation("a" * 32, chats), chats, {})
-        with patch.object(resume, "read", side_effect=[SimpleNamespace(latest=None), SimpleNamespace(latest=snapshot)]), \
-                patch.object(resume, "open_chat") as launch:
-            panel.key("r")
-            self.assertFalse(panel.key("\n"))
-            panel.key("\x1b")
-            self.assertIsNone(panel.saved)
-            panel.key("r")
-            panel.key("k")
-            self.assertFalse(panel.key(picker.Mouse(1)))
-            self.assertFalse(panel.key(picker.Mouse(1, 1)))
-            launch.assert_not_called()
-            self.assertTrue(panel.key("\n"))
-            launch.assert_called_once_with(self.server, self.client, snapshot, 1)
 
     def test_local_option_cannot_supply_consent(self) -> None:
         self.assertEqual(wezterm.configure(self.server, "summary", self.client.name), "summary queued")

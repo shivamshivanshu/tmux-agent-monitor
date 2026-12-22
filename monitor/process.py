@@ -123,6 +123,15 @@ def hook_process(pid: int) -> tuple[str, int, list[str]] | None:
     return proc.name, proc.parent, args
 
 
+def launch_flags(pid: int) -> list[str]:
+    try:
+        launched = hook_process(pid)
+        agent = agent_launch(pid, launched[0], launched[2]) if launched else None
+    except OSError, ValueError, IndexError:
+        return []
+    return agent[2] if agent else []
+
+
 def hook_flags(kind: Kind) -> list[str]:
     """Look through at most two command wrappers. Unknown launches keep alerts enabled."""
     try:

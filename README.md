@@ -21,8 +21,6 @@ in your tmux configuration.
 # -----BEGIN----- tmux-agent-monitor
 set -g @plugin 'shivamshivanshu/tmux-agent-monitor'
 set -g @agent-monitor-side-position 'right'
-# Optional, requires the agent hooks
-# set -g @agent-monitor-resume 'manual'
 # -----END----- tmux-agent-monitor
 ```
 
@@ -114,10 +112,9 @@ the window needs 115 columns for the sidebar, border and work panes.
 | `@agent-monitor-side-width` | `34` | 20–120 columns, session mode |
 | `@agent-monitor-min-work-width` | `80` | 20–500 work columns, session mode |
 | `@agent-monitor-side-start` | `on` | `off` keeps the panel closed in new sessions |
-| `@agent-monitor-resurrect` | `off` | `on` hides the sidebar for supported saves |
-| `@agent-monitor-resume` | `off` | `manual` or `auto` enables [exact chat resume](#resume-a-chat) |
-| `@agent-monitor-resume-claude` | `claude` | [Command](#resume-a-chat) that receives `--resume UUID` |
-| `@agent-monitor-resume-codex` | `codex` | [Command](#resume-a-chat) that receives `resume UUID` |
+| `@agent-monitor-resurrect` | `off` | `on` hides the sidebar while tmux-resurrect saves and restores, and [reopens chats](#resume-a-chat) |
+| `@agent-monitor-resume-claude` | `claude` | [Command](#resume-a-chat) typed before `--resume UUID` |
+| `@agent-monitor-resume-codex` | `codex` | [Command](#resume-a-chat) typed before `resume UUID` |
 | `@agent-monitor-diagnostics` | `off` | `on` enables scan counters |
 
 Set `@agent-monitor-key-<suffix>` to change a key, for example
@@ -127,53 +124,41 @@ are skipped. Check `doctor` for conflicts. If your existing config sets
 
 ## Resume a chat
 
-This is opt-in. Enable `@agent-monitor-resume manual` and install the
-[agent hooks](#agent-hooks). From the plugin directory inside tmux,
-run `bin/agent-monitor resume save`. Press **prefix + G**, then **r**,
-even if there are no live agents. Select a saved chat with j/k or arrows.
-Escape returns to the live list. Enter opens a new window in your session
-and runs `codex resume UUID` or `claude --resume UUID` in the saved directory.
-The CLI decides whether the chat is still available. A stale selection,
-missing executable, missing directory or CLI exit leaves a login shell.
-
-To keep your usual flags, set the command that receives those arguments.
-It is split like a shell command but runs without a shell. If it cannot be
-parsed or found, the pane shows the reason and leaves a login shell. The
-plain CLI never runs in its place. To use an alias, start an interactive
-shell yourself:
+This comes with `@agent-monitor-resurrect on`. It needs
+[tmux-resurrect](INSTALL.md#resuming-saved-chats) and the
+[agent hooks](#agent-hooks).
 
 ```tmux
-set -g @agent-monitor-resume-codex 'codex --search'
-set -g @agent-monitor-resume-claude 'zsh -ic "my-alias \"$@\"" my-alias'
+set -g @agent-monitor-resurrect 'on'
+set -g @resurrect-processes 'claude codex'
 ```
 
-There is one latest snapshot per user and state directory across servers.
-A [protected save](INSTALL.md#saving-layouts) also replaces it, including
-when it finds zero chats. Choose `auto` to resume in newly created panes on
-a compatible protected restore and restore each session's sidebar choice
-at the currently configured edge. A standalone save makes the snapshot
-manual-only until the next protected save. Invalid modes act like `off`.
+On each save, the monitor writes `claude --resume UUID` or `codex resume UUID`
+into the row of each agent pane. tmux-resurrect types that command into the
+restored pane. If the chat ID is unknown, the command has no UUID and opens the
+CLI's own picker.
 
-The monitor accepts standard UUIDs from top-level `SessionStart` and
-`UserPromptSubmit` events after verifying the foreground agent. A matching
-`SessionEnd` or missing or malformed ID clears the association. An event
-missed entirely can leave the last ID stale. A reload keeps known chats.
-After enabling resume or reopening a Codex chat, submit a prompt in it before
-saving.
-Suspended, linked and unverified panes are skipped.
+To keep your usual flags, set the command. It is typed at the pane's shell
+prompt, so aliases work. List its first word in `@resurrect-processes`.
 
-**Privacy.** Enabling resume stores raw UUIDs, working directories, agent
-kinds, session names, pane coordinates, sidebar choices and verification
-metadata in
-`${XDG_STATE_HOME:-$HOME/.local/state}/tmux-agent-monitor/resume.json`.
-Keep this file private. The monitor requires a user-owned 0700 directory
-and 0600 file. It saves no prompts, transcripts, pane titles, commands or
-environment there. The CLI's process arguments expose the UUID. Other
-tools, including tmux-resurrect, can independently save commands and
-scrollback. To stop capture, set the option to `off` and reload. Run
-`bin/agent-monitor resume clear` to erase the snapshot and live associations
-even outside tmux or after disabling the monitor. This leaves CLI histories
-and upstream backups untouched.
+```tmux
+set -g @agent-monitor-resume-claude 'my-alias'
+set -g @agent-monitor-resume-codex 'codex --search'
+set -g @resurrect-processes 'my-alias codex'
+```
+
+The chat ID comes from top-level `SessionStart` and `UserPromptSubmit` events
+after the monitor verifies the foreground agent. A matching `SessionEnd` or a
+missing or malformed ID clears it. An event missed entirely can leave the last
+ID stale. A reload keeps known chats. After enabling it, submit a prompt in
+each open chat before saving. Suspended, headless and unverified agents stay
+closed. A pane linked into several windows reopens its chat once.
+
+**Privacy.** `@agent-monitor-resurrect on` keeps the raw UUID in a tmux pane
+option and in tmux-resurrect's save files. The restored command also appears in process
+arguments, shell history and scrollback. The monitor stores no prompts or
+transcripts. To stop, set the option to `off` and reload. This clears the pane
+options and leaves existing saves untouched.
 
 ## Agent hooks
 
@@ -258,7 +243,7 @@ at IDLE, [check the hook source](INSTALL.md#verify-the-installation).
 
 | Hook | Effect |
 |---|---|
-| `SessionStart` | Capture for opt-in chat resume only |
+| `SessionStart` | Capture for chat resume only |
 | `UserPromptSubmit` | Open a turn and show RUN |
 | `PostToolUse`, Claude `PostToolUseFailure` | Resume RUN within an open turn |
 | Claude `PermissionRequest` for `AskUserQuestion` | WAIT for an answer at once, without a toast |
@@ -285,7 +270,7 @@ Toasts go directly to the attached tmux client's terminal or to the controlling
 terminal outside tmux. They include the working directory basename and message
 when supplied. A detached session has no toast destination. Status reports store
 only event metadata and hashed identities. [Chat resume](#resume-a-chat)
-adds a separate private file. State and resume updates require a top-level
+adds the chat ID. State and chat updates require a top-level
 reporter that can be traced to the pane's live agent process.
 
 To stop reporting, disable the hook plugin or remove your registrations and
@@ -380,7 +365,8 @@ Run `bin/agent-monitor disable` before reloading to start from a clean state.
 The selected pane of any interactive viewer clears unread outside
 copy mode and this plugin's popups. With focus reporting enabled the client
 must also be focused.
-Only the opt-in resume file survives a server restart.
+Nothing the monitor stores survives a server restart. Chat IDs return through
+tmux-resurrect's save file.
 
 ## Local verification
 
@@ -415,11 +401,6 @@ under `--approve-for-me`. Only the manual request should show WAIT.
 With [monitor alerts](docs/wezterm.md#optional-alerts) enabled, hold the
 manual request past the one-second grace period and check for one toast.
 Interrupt the turn and confirm IDLE, then submit a new prompt and confirm RUN.
-
-The [manual resume test](tests/test_resume.py) can time out waiting four
-seconds for the resumed command when ten copies run concurrently. The cause
-is unknown. To reproduce the single-test baseline, run
-`python3 -m unittest tests.test_resume.Manual.test_empty_live_picker_and_literal_cwd`.
 
 See [benchmarks](docs/benchmarks.md) for the measurement procedure and
 historical timings. The scanner uses procfs on Linux and `ps` and libproc

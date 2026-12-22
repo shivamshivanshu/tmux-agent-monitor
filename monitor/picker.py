@@ -7,11 +7,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from . import inventory, labels, navigate, resume, schedule
+from . import inventory, labels, navigate, schedule
 from .installation import setting
 from .inventory import Client
 from .model import Alias, Phase, Row, WaitReason
-from .saved_chats import SavedChats
 from .tmux import Server, TmuxError
 
 UNKNOWN = {
@@ -164,8 +163,6 @@ class Picker:
         self.labels = labels.Labels(server)
         self.items: list[Item] = []
         self.visible: list[Item] = []
-        self.resumable = mode == "wide" and resume.mode(server) != "off"
-        self.saved: SavedChats | None = None
         self.selected: Item | None = None
         self.first = True
         self.group = False
@@ -194,9 +191,6 @@ class Picker:
     def refresh(self) -> None:
         if self.mode != "session":
             navigate.verify_client(self.server, self.client)
-        if self.saved:
-            self.next_read = time.monotonic() + 0.5
-            return
         if time.monotonic() >= self.labels.expires:
             self.labels = labels.Labels(self.server)
         rows = sorted(filter(self.matches, inventory.rows(self.server)), key=navigate.priority)
@@ -259,10 +253,6 @@ class Picker:
                 except curses.error:
                     pass
 
-        if self.saved:
-            self.saved.draw(height, line)
-            win.refresh()
-            return
         subtitle = "Preview" if self.peek else "Sessions" if self.group else "Agents"
         if self.group and self.selected and not self.peek:
             sid = self.selected.alias.session
@@ -298,8 +288,6 @@ class Picker:
             if self.selected and self.selected.detail:
                 line(height - 2, " " + self.selected.detail, curses.A_BOLD)
         footer = " j/k  Enter  ?  Esc"
-        if self.resumable and not self.peek:
-            footer += "  r resume"
         if self.mode == "side":
             footer = f" {self.prefix} {self.side} close   ? help"
         if self.edit:
@@ -308,14 +296,6 @@ class Picker:
         win.refresh()
 
     def key(self, key: str | int | Mouse) -> bool:
-        if self.saved:
-            if isinstance(key, Mouse):
-                return False
-            if key in ("q", "\x1b"):
-                self.saved = None
-                self.next_read = 0
-                return False
-            return self.saved.key(key, self.server, self.client)
         if self.mode == "side":
             if self.toggle:
                 self.toggle = False
@@ -378,9 +358,7 @@ class Picker:
         elif key == "?":
             self.help = True
         elif not self.peek:
-            if key == "r" and self.resumable and resume.mode(self.server) != "off":
-                self.saved = SavedChats(resume.read(resume.path()).latest)
-            elif key == "a":
+            if key == "a":
                 self.attention = not self.attention
                 self.next_read = 0
             elif key == "\t":

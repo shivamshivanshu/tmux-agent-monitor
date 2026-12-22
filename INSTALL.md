@@ -24,8 +24,8 @@ Set `@agent-monitor-side-position` to `left` to move it.
 # set -g @plugin 'tmux-plugins/tmux-resurrect'
 # set -g @agent-monitor-resurrect 'on'
 
-# Optional, stores private chat IDs and directories. Requires agent hooks.
-# set -g @agent-monitor-resume 'manual'
+# Reopens chats on restore. Requires both lines above and agent hooks.
+# set -g @resurrect-processes 'claude codex'
 
 set -g @plugin 'shivamshivanshu/tmux-agent-monitor'
 set -g @agent-monitor-side-position 'right'
@@ -132,7 +132,8 @@ declaration of tmux-resurrect, above the monitor. Leave your existing
 Continuum and pane capture preferences in place.
 
 With `@agent-monitor-resurrect on`, the monitor briefly hides its sidebar
-during Continuum saves and the standard **prefix + Ctrl-S** save. This keeps
+during Continuum saves and the standard **prefix + Ctrl-S** save, and during
+restores through Continuum or **prefix + Ctrl-R**. This keeps
 the panel out of the layout and scrollback archive on either side. Work
 panes stay open. A redraw during saving is expected. If the sidebar had
 focus, keystrokes can reach the temporary work pane until the panel returns.
@@ -152,44 +153,28 @@ bypasses the monitor. Close the sidebar before using an unprotected save path.
 ### Resuming saved chats
 
 Install or refresh the [Claude Code and Codex hooks](README.md#agent-hooks)
-and verify the registrations and Codex trust. Use the same
-`XDG_STATE_HOME` or home directory in tmux, the hooks and your shell.
-Uncomment the resume option and reload. With `manual`, run
-`bin/agent-monitor resume save` from the plugin directory and use
-**prefix + G**, **r** to [open a saved chat](README.md#resume-a-chat).
-Standalone save and the picker work without tmux-resurrect.
+and verify the registrations and Codex trust. Uncomment the three
+tmux-resurrect lines and reload. If you already set `@resurrect-processes`, add `claude` and `codex` to
+your list instead. Then submit a prompt in each open chat and save.
 
-For automatic resume, enable both tmux-resurrect lines, change `manual`
-to `auto` and reload. Save via **prefix + Ctrl-S** or Continuum. Restore
-via the stock **prefix + Ctrl-R** or Continuum. The monitor wraps each
-stock path independently and leaves custom keys untouched. Check
-`bin/agent-monitor doctor` and `tmux show -gv @resurrect-restore-script-path`.
-The latter should end in `agent-monitor-restore`.
+`bin/agent-monitor doctor` reports `chat resume on` and names anything that
+keeps chats closed: another `@resurrect-hook-post-save-layout`, or a command
+missing from `@resurrect-processes`. The monitor never replaces a hook that you
+set yourself. To [use an alias or extra flags](README.md#resume-a-chat), set
+the resume commands.
 
-Automatic restore checks the tmux-resurrect scripts against revision
-`cff343c`. Changed scripts, custom restore hooks, a nonempty
-`default-command`, a mismatched `last` file or an unsafe layout can leave
-you with ordinary tmux-resurrect behavior. Use simple absolute paths
-without spaces for the plugins and resurrect directory, a socket without
-commas and session names containing letters, digits, underscores or
-internal hyphens. Paths containing `#` or backslashes require manual resume.
-Automatic launch runs at most once per snapshot while the monitor stays
-installed on a server. Reloading retains this guard. Explicitly disabling
-the monitor removes it.
-A change in the resurrect directory after saving can invalidate automatic
-launch even when the layout looks identical. In either case, use the
-manual picker or make a fresh protected save.
+tmux-resurrect starts programs only in panes that it creates, so chats reopen
+after a tmux restart, not in panes that are already open.
 
-Keep `codex` and `claude` on the tmux server's PATH. If the list is empty,
-check hooks, state directory permissions and mode, submit a prompt in a
-foreground agent and save again.
+**Upstream overwrite warning.** If the server has only one pane, tmux-resurrect
+replaces it on restore. The monitor keeps its panel open when that pane is busy,
+which prevents the replacement. Without an open panel, use
+`set -g @resurrect-never-overwrite on` to retain the original pane.
 
-**Upstream overwrite warning.** tmux-resurrect can replace a sole pane,
-even on repeated restore. The monitor skips automatic chat launch for an
-occupied or already resumed pane. Use `set -g @resurrect-never-overwrite on`
-to retain the original pane. New sessions inherit the saved sidebar
-choice, including off, subject to the usual attachment, zoom and size
-limits. Existing sessions keep their choice unless fully replaced.
+**Upgrading.** `@agent-monitor-resume`, the saved chat view and the `resume`
+command are gone. `@agent-monitor-resurrect on` now also keeps chat IDs. Resume commands are typed at a shell prompt,
+so replace a `zsh -ic` wrapper with the alias itself. Delete the old
+`${XDG_STATE_HOME:-$HOME/.local/state}/tmux-agent-monitor/resume.json`.
 
 ### Verify the installation
 
@@ -226,8 +211,6 @@ guide](docs/wezterm.md) if several clients can see the same pane.
 
 ### Uninstall
 
-To erase the private resume file's contents, run
-`bin/agent-monitor resume clear` before uninstalling.
 Remove the block from your tmux configuration. From the plugin directory,
 run `bin/agent-monitor disable` inside the target server before removing the
 plugin through TPM. Disable any agent hooks separately. Your sessions and

@@ -5,7 +5,7 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass, replace
 
-from . import codec, inventory, process, schedule
+from . import codec, inventory, process, resume, schedule
 from .agents import AGENTS
 from .model import Event, Hint, Identity, Kind, PaneState, Phase, Unknown, WaitReason
 from .tmux import Server, StaleServer, TmuxError
@@ -81,7 +81,6 @@ class Report:
     turn: str
     reason: WaitReason | None
     revision: int
-    received: int
 
 
 def connect(deadline: float) -> Server | None:
@@ -104,10 +103,6 @@ def deliver(server: Server, report: Report) -> None:
     owner = process.reporter(initial, report.kind)
     if not owner:
         return
-    records_chat = report.event in (Event.CAPTURE, Event.PROMPT, Event.END)
-    if records_chat:
-        # This import takes about 10 ms, so keep it outside the lock that all panes share.
-        from . import resume
     with server.writer(inbox=True):
         ref = inventory.read_pane(server, pane)
         if not ref or ref.root != initial.root:
@@ -129,31 +124,23 @@ def deliver(server: Server, report: Report) -> None:
                 active = inbox or prior
                 rejected = (active is not None and active.fingerprint == new.fingerprint
                             and active.session == new.session)
-        previous = None
-        if records_chat:
+        if report.event in (Event.CAPTURE, Event.PROMPT, Event.END):
             if rejected and codec.UUID.fullmatch(report.session or ""):
                 return
-            previous = resume.previous_revision(server, pane, report.revision)
-            if previous is not None:
-                # Fence a failed private write before publishing the status hint.
-                commands.insert(0, f"set -pt {pane} @am_chat_revision {report.revision}")
+            commands += resume.chat_update(server, pane, owner, report.event, report.session or "", report.revision)
         if commands and owner == process.reporter(ref, report.kind):
             server.call(*server.pane_write(ref, commands))
-            if previous is not None:
-                resume.remember(server, ref, owner, report.revision, previous, report.received, report.event,
-                                report.session or "")
 
 
 def submit(agent: str, event: str, session_id: str | None, turn_id: str,
            reason: WaitReason | None = None, *, top_level: bool = True, revision: int | None = None) -> None:
     if revision is None:
         revision = time.monotonic_ns()
-    received = time.time_ns()
     pane = os.getenv("TMUX_PANE", "")
     if not top_level or not re.fullmatch(r"%[0-9]+", pane) or not os.getenv("TMUX"):
         return
     try:
-        report = Report(pane, Kind(agent), Event(event), session_id, turn_id, reason, revision, received)
+        report = Report(pane, Kind(agent), Event(event), session_id, turn_id, reason, revision)
         deadline = revision / 1_000_000_000 + REPORT_BUDGET
         for _ in range(2):
             server = connect(deadline)

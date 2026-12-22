@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from itertools import pairwise
 
 from ..model import Event, Kind, WaitReason
 
@@ -15,6 +16,7 @@ EVENTS: dict[str, Event] = {
 TOAST_EVENT: Event = Event.REQUEST
 TURNLESS_STOP = False
 VERSIONED_DIR: str | None = None
+RESUME = "resume"
 
 COMMANDS = {"exec", "e", "app-server", "mcp-server", "review", "login", "logout", "sandbox",
             "mcp", "completion", "apply", "debug", "features", "plugin", "update", "doctor"}
@@ -62,5 +64,6 @@ def is_headless(flags: list[str]) -> bool:
     return next((key in COMMANDS for key, _ in options(flags) if not key.startswith("-")), False)
 
 
-def resume_args(chat_id: str) -> list[str]:
-    return ["resume", chat_id]
+def launched_chat(flags: list[str]) -> str:
+    words = [key for key, _ in options(flags)]
+    return next((chat for command, chat in pairwise(words) if command == RESUME), "")

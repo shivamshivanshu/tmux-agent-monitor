@@ -242,10 +242,10 @@ class Delivery(TmuxTest):
 
     def test_installed_dispatch_with_and_without_tty_and_nested_metadata(self) -> None:
         self.s.run("set", "-s", "@am_epoch", EPOCH, ";", "set", "-s", "@am_queued", "1",
-                   ";", "set", "-g", "@agent-monitor-resume", "manual")
+                   ";", "set", "-g", "@agent-monitor-resurrect", "on")
         server = Server.connect(self.s.socket)
         def snapshot() -> tuple[str, ...]:
-            return tuple(self.get(key) for key in ("inbox", "record", "chat_revision"))
+            return tuple(self.get(key) for key in ("inbox", "record", "chat"))
 
         with server.writer():
             for agent in Kind:
@@ -254,9 +254,9 @@ class Delivery(TmuxTest):
                 for detached in (True, False):
                     with self.subTest(agent=agent, detached=detached):
                         self.agent(agent)
-                        revision = self.get("chat_revision")
+                        chat = self.get("chat")
                         self.hook(agent, "SessionStart", detached=detached)
-                        self.assertNotEqual(self.get("chat_revision"), revision)
+                        self.assertNotEqual(self.get("chat"), chat)
                         self.assertFalse(self.get("inbox"))
                         self.hook(agent, "UserPromptSubmit", detached=detached)
                         scan.reconcile(server, "event")

@@ -157,14 +157,14 @@ def clean(server: Server, reload: bool, session_side: bool = False) -> None:
         # The first scan after a reload verifies each record and pending event, then restores the mark.
         keys: tuple[str, ...] = ("mark", "ignore")
         if not reload:
-            keys += ("record", "inbox", "label", "chat_revision", "launch")
+            keys += ("record", "inbox", "label")
+        if not reload or not resume.enabled(server):
+            keys += ("chat",)
         server.publish(*(f"set -pu -t {ref.pane} @am_{key}" for key in keys))
     owned = {"@am_" + k for k in [*COUNTERS, "captures", "failures", "backend", "follow", "periodic", "queued", "rescue", "worker",
-                                   "restoring", "session_side", "side_config", "cursor", "clock", "due", "last_scan", "W", "D", "R"]}
+                                   "session_side", "side_config", "cursor", "clock", "due", "last_scan", "W", "D", "R"]}
     if not reload or not session_side:
         owned.add("@am_save_views")
-    if not reload:
-        owned.add("@am_resumed")
     options = (line.partition(" ")[0] for line in server.call("show", "-s").splitlines())
     owned.update(("@am_scan_clean", "@am_alerts", "@am_wezterm", "@am_wezterm_enabled"))
     names = [name for name in options if name in owned or re.fullmatch(r"@am_(origin|picker)_\d+_\d+", name)]
@@ -216,7 +216,7 @@ def install(original: Server) -> None:
                     watch=schedule.dispatch(server, True),
                     formats={}, warnings=warnings)
         registration = None
-        if setting(original, "resurrect", "off") == "on":
+        if resume.enabled(original):
             registration = resurrect.registration(original)
             data["resurrect"] = registration
         inactive = replace(original, epoch="")
@@ -291,10 +291,6 @@ def doctor(server: Server) -> str:
     ticket = server.call("show", "-sqv", "@am_periodic")
     if server.epoch and (schedule.expired(ticket) or age is None or age > schedule.stale_after(backend)):
         lines.append("check timer or run scan to repair")
-    mode = resume.mode(server)
-    lines.append("chat resume " + mode)
-    if setting(server, "resurrect", "off") == "on":
-        lines.extend(resurrect.diagnose(server, data.get("resurrect"), mode))
-    elif mode == "auto":
-        lines.append("automatic restore requires @agent-monitor-resurrect on")
+    if resume.enabled(server):
+        lines.extend(resurrect.diagnose(server, data.get("resurrect")))
     return "\n".join(lines + data.get("warnings", []))
