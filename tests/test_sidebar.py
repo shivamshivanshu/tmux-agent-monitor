@@ -6,7 +6,7 @@ from unittest.mock import patch
 from monitor import inventory, sidebar
 from monitor.model import Event
 from monitor.tmux import Server, TmuxError
-from tests.support import TmuxTest, eventually
+from tests.support import Terminal, TmuxTest, eventually
 
 
 @dataclass(frozen=True)
@@ -46,6 +46,10 @@ class SidebarTest(TmuxTest):
     def hidden(self) -> None:
         eventually(lambda: not self.sides())
 
+    def detach(self, client: Terminal, *args: str) -> None:
+        self.s.run("detach", "-t", client.name, *args)
+        client.read(1)
+
     def state(self, target: str, fmt: str = sidebar.GEOMETRY) -> str:
         return self.s.run("display", "-pt", target, fmt)
 
@@ -65,8 +69,8 @@ class SidebarTest(TmuxTest):
             self.assertFalse(self.s.run("show", "-sqv", "@am_save_views"))
 
     def test_detached_sessions_skip_window_queries_but_resume_and_expire(self) -> None:
-        self.s.run("detach", "-t", self.c.name, ";", "new", "-ds", "other", "sleep 600",
-                   ";", "new", "-ds", "third", "sleep 600")
+        self.detach(self.c, ";", "new", "-ds", "other", "sleep 600",
+                    ";", "new", "-ds", "third", "sleep 600")
         self.start()
         self.server = Server.connect(self.s.socket)
         with self.server.writer():
@@ -79,7 +83,7 @@ class SidebarTest(TmuxTest):
             self.assertEqual(sidebar.entries(self.server), [("$0", "on"), ("$1", "on")])
         client = self.s.attach("other")
         self.opened("@1")
-        self.s.run("detach", "-t", client.name)
+        self.detach(client)
         self.hidden()
         self.s.attach("other")
         self.opened("@1")
@@ -187,7 +191,7 @@ class SidebarTest(TmuxTest):
         self.hidden()
         self.s.run("unlink-window", "-t", "other:2")
         self.opened()
-        self.s.run("detach", "-t", self.c.name)
+        self.detach(self.c)
         self.hidden()
         self.s.attach()
         self.opened()
@@ -264,7 +268,7 @@ class SidebarTest(TmuxTest):
         self.c.send(b"/q\x1bq")
         time.sleep(0.4)
         self.assertEqual(self.opened(), side)
-        self.s.run("detach", "-t", other.name)
+        self.detach(other)
         self.c.send(b"?q/abc")
         eventually(lambda: "/abc" in self.s.run("capture-pane", "-pt", side))
         self.c.send(b"\x1b")

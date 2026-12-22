@@ -274,8 +274,9 @@ class SaveTest(unittest.TestCase):
         self.assertEqual(s.run("list-panes", "-F", GEOMETRY), work)
 
     def test_session_removed_during_save(self) -> None:
-        s, _, child = self.blocked()
+        s, client, child = self.blocked()
         s.run("new", "-ds", "other", "sleep 600", ";", "kill-session", "-t", "first")
+        client.read(1)
         (s.home / "release").touch()
         self.assertEqual(child.wait(5), 0)
         self.assertEqual(s.run("list-sessions", "-F", "#{session_name}"), "other")
