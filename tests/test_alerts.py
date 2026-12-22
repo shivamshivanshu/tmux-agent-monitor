@@ -260,6 +260,29 @@ class AlertTest(TmuxTest):
             self.fire(109)
         self.assertFalse(wezterm.load(self.server).clients)
 
+    def test_enrollment_silences_unverified_waits_without_matching_records(self) -> None:
+        self.s.agent("codex", "replacement", "%1")
+        self.s.run("new-window", "-d", "sleep 600")
+        self.s.agent("codex", "new", "%2")
+        for pane in ("%1", "%2"):
+            self.s.enqueue(Event.REQUEST, pane)
+        self.s.cli("alerts", "on", "--confirm-hooks", "--client", self.client.name)
+        with patch.object(process, "identify", return_value=Unknown("unavailable")):
+            self.assertNotIn(OSC, self.fire(100))
+            self.assertNotIn(OSC, self.fire(101))
+            held, = wezterm.snapshot(self.server)
+            self.assertEqual((held.ref.pane, held.state.phase), ("%1", Phase.UNKNOWN))
+        self.assertNotIn(OSC, self.fire(102))
+        self.assertEqual([r.state.mark for r in wezterm.snapshot(self.server)], ["W", "W"])
+        self.assertNotIn(OSC, self.fire(103))
+        self.s.enqueue(Event.TOOL, "%1")
+        self.s.enqueue(Event.REQUEST, "%1")
+        self.s.agent("codex", "next owner", "%2")
+        self.s.enqueue(Event.REQUEST, "%2")
+        self.assertNotIn(OSC, self.fire(104))
+        self.assertIn(OSC + b"2 agents need input or approval\a", self.fire(105))
+        self.assertNotIn(OSC, self.fire(106))
+
     def test_deferred_baseline_and_clock_rollback(self) -> None:
         self.s.cli("alerts", "on", "--confirm-hooks", "--client", self.client.name)
         with self.server.writer(), patch("time.time", return_value=100):

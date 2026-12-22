@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from typing import Literal, NotRequired, TypedDict
 
 from . import codec, inventory, navigate
-from .model import FeedMode, Phase, Row, WaitReason
+from .model import FeedMode, PaneRef, Phase, Row, WaitReason
 from .tmux import Server, TmuxError
 
 PREFIX = b"\033]1337;SetUserVar=TMUX_AGENT_DESK_V1="
@@ -308,14 +308,18 @@ def configure(server: Server, mode: FeedMode | Literal["off"], name: str | None)
         return mode if identity in sent else mode + " queued"
 
 
-def snapshot(server: Server) -> list[Row] | None:
+def settled_panes(server: Server) -> list[PaneRef] | None:
     settled = "#{&&:#{m/r:^[0-9]+$,#{@am_last_scan}},#{&&:#{==:#{@am_cursor},},#{==:#{@am_scan_clean},1}}}"
     output = server.call("display", "-p", settled, ";", "list-panes", "-a", "-F", inventory.FORMAT)
     clean, _, panes = output.partition("\n")
     if clean != "1" or not panes:
         return None
+    return inventory.parse_panes(panes, strict=True)
+
+
+def committed_rows(refs: list[PaneRef]) -> list[Row] | None:
     rows = []
-    for ref in inventory.parse_panes(panes, strict=True):
+    for ref in refs:
         if ref.dead:
             continue
         state = codec.decode(ref.record)
@@ -324,6 +328,11 @@ def snapshot(server: Server) -> list[Row] | None:
         if state:
             rows.append(Row(ref, state))
     return rows
+
+
+def snapshot(server: Server) -> list[Row] | None:
+    refs = settled_panes(server)
+    return committed_rows(refs) if refs is not None else None
 
 
 def publish(server: Server, period: int) -> set[str]:

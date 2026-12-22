@@ -6,8 +6,17 @@ from contextlib import nullcontext, suppress
 from dataclasses import replace
 from typing import NamedTuple
 
-from . import navigate, process, wezterm
-from .model import AlertAction, Identity, Phase, Row, WaitReason
+from . import codec, navigate, process, report, wezterm
+from .model import (
+    AlertAction,
+    Event,
+    Identity,
+    PaneRef,
+    Phase,
+    Row,
+    Unknown,
+    WaitReason,
+)
 from .notify import ALERT_OWNER
 from .tmux import Server, TmuxError
 
@@ -141,6 +150,19 @@ def advance(prior: Watch | None, rows: list[Row], server_id: str, now: int) -> t
     return watch, due
 
 
+def pending_baseline(prior: Watch | None, refs: list[PaneRef], epoch: str) -> Watch:
+    blocked: Watch = {}
+    for ref in refs:
+        if not ref.inbox or ref.dead:
+            continue
+        hint = report.pending(ref.inbox, epoch, Unknown("unverified"), codec.decode(ref.record))
+        if hint and hint.event in (Event.REQUEST, Event.NOTIFY):
+            key = wezterm.digest((ref.pane, hint.fingerprint))
+            if prior is None or prior.get(key) == BLOCKED:
+                blocked[key] = BLOCKED
+    return blocked
+
+
 def confirm(server: Server, due: list[Row]) -> list[Row]:
     rows = wezterm.snapshot(server)
     if not rows:
@@ -189,12 +211,13 @@ def poll(server: Server, *, full: bool) -> bool:
                 return False
         can_send = prior is not None and any(item.due(now) for item in prior.values())
         with server.writer(inbox=True) if can_send else nullcontext():
-            rows = wezterm.snapshot(server)
-            if rows is None:
+            refs = wezterm.settled_panes(server)
+            if refs is None or (rows := wezterm.committed_rows(refs)) is None:
                 if full and prior is None:
                     server.publish(f"set -s {WATCH} continuing")
                 return False
             watch, due = advance(prior, rows, feed.server_id, now)
+            watch.update(pending_baseline(prior, refs, server.epoch))
             token = watch_token(feed.server_id, now, watch)
             if len(token) > MAX_BYTES:
                 server.publish(f"set -s {WATCH} {BASELINE}")
