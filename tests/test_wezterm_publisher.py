@@ -397,7 +397,8 @@ class PublisherTest(TmuxTest):
             self.opt("summary")
             with (self.subTest(change=change), patch.object(wezterm, "sys", platform="linux"),
                   patch.object(os, "write", side_effect=BlockingIOError(errno.EAGAIN, "busy")) as write,
-                  patch.object(wezterm.time, "sleep", side_effect=lambda delay: self.s.run(*change))):
+                  patch.object(wezterm, "time", wraps=time) as clock):
+                clock.sleep.side_effect = lambda delay: self.s.run(*change)
                 self.fire(1)
                 self.assertFalse(wezterm.load(self.server).clients)
                 self.fire(1)
