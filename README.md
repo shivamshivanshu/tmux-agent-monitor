@@ -264,7 +264,10 @@ hooks and output generations, the monitor uses events and a 10-second
 recovery pass. The fallback polls every two seconds. Run `scan` for immediate reconciliation and reload
 if doctor shows a missing heartbeat. Sampling can miss short prompts, hidden
 processes, renamed binaries, nested terminals and opaque wrappers. The monitor checks for the exact
-process names `claude` and `codex` and their supported script launchers. Capture is bounded to 64 KiB, with no history
+process names `claude` and `codex` and their supported script launchers. On macOS, a process
+named like `2.1.354` also counts as Claude when the running executable matches
+`~/.local/share/claude/versions/<version>` exactly. This works across upgrades
+even if the launcher symlink has moved. Capture is bounded to 64 KiB, with no history
 or persistent screen log. A changed UI can remain unknown. An uncertain frame
 holds the old display for up to five seconds and breaks completion tracking.
 Without hook evidence, two ready observations at least 500 ms apart confirm

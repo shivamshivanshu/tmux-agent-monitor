@@ -12,6 +12,9 @@ from .model import Absent, Identity, Kind, PaneRef, Unknown
 
 NAMES = {kind.value: kind for kind in Kind}
 INTERPRETER = re.compile(r"(?:python(?:3(?:\.\d+)?)?|node|bash|sh|zsh)")
+VERSION = re.compile(r"\d+\.\d+\.\d+")
+VERSIONED_DIRS = {".local/share/claude/versions": Kind.CLAUDE}
+PROC_PIDPATHINFO_MAXSIZE = 4096
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +40,30 @@ def parse_stat(line: str) -> Process:
                    fields[0], fields[19], comm)
 
 
+def macos_executable(pid: int) -> Path | None:
+    try:
+        import ctypes
+
+        pidpath = ctypes.cdll["/usr/lib/libproc.dylib"].proc_pidpath
+        pidpath.argtypes = (ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32)
+        pidpath.restype = ctypes.c_int
+        buffer = ctypes.create_string_buffer(PROC_PIDPATHINFO_MAXSIZE)
+        if pidpath(pid, buffer, len(buffer)) > 0:
+            return Path(os.fsdecode(buffer.value))
+    except ImportError, AttributeError, OSError:
+        return None
+    return None
+
+
+def native_kind(pid: int, name: str) -> Kind | None:
+    if sys.platform == "darwin" and VERSION.fullmatch(name):
+        executable = macos_executable(pid)
+        for directory, kind in VERSIONED_DIRS.items():
+            if executable == Path.home() / directory / name:
+                return kind
+    return NAMES.get(name)
+
+
 def recognize(proc: Process, args: list[str]) -> Process:
     if not args:
         return proc
@@ -48,7 +75,9 @@ def recognize(proc: Process, args: list[str]) -> Process:
         name = os.path.basename(args[1]).removesuffix(".js")
         args = args[1:]
         evidence = "script"
-    kind = NAMES.get(name)
+        kind = NAMES.get(name)
+    else:
+        kind = native_kind(proc.pid, name)
     if not kind:
         return proc
     flags = args[1:]
@@ -166,7 +195,7 @@ def identify(ref: PaneRef, processes: dict[int, Process]) -> Identity | Absent |
             continue
         if proc.group != root.foreground and proc.state not in "Tt":
             continue
-        if re.fullmatch(r"\d+\.\d+\.\d+", proc.name):
+        if not proc.kind and not proc.headless and VERSION.fullmatch(proc.name):
             ambiguous = True
         node = proc
         owner = None

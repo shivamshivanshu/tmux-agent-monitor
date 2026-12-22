@@ -1,7 +1,8 @@
 import os
 import sys
 from dataclasses import replace
-from unittest import TestCase
+from pathlib import Path
+from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
 from monitor.inventory import read
@@ -11,12 +12,13 @@ from monitor.process import (
     bsd_snapshot,
     candidates_by_root,
     identify,
+    macos_executable,
     parse_stat,
     recognize,
     snapshot,
 )
 from monitor.tmux import Server
-from tests.support import TmuxTest
+from tests.support import TmuxTest, eventually
 
 
 class ProcessTest(TestCase):
@@ -47,8 +49,6 @@ class ProcessTest(TestCase):
             other = recognize(replace(child, name=name), [name, *args])
             self.assertIsNone(other.kind)
         self.assertEqual(recognize(child, ["codex", "--model", "exec"]).kind, Kind.CODEX)
-        renamed = recognize(replace(child, name="2.1.353"), ["claude"])
-        self.assertIsInstance(identify(ref, {1: shell, 2: renamed}), Unknown)
         agent = recognize(child, ["codex"])
         owner = identify(ref, {1: shell, 2: agent})
         self.assertIsInstance(owner, Identity)
@@ -60,6 +60,32 @@ class ProcessTest(TestCase):
         self.assertNotEqual(owner.fingerprint, newer.fingerprint)
         tool = Process(3, 2, 3, tty, 3, "S", "300", "tool")
         self.assertEqual(owner, identify(ref, {1: replace(shell, foreground=3), 2: agent, 3: tool}))
+
+    def test_versioned_claude_requires_matching_macos_executable(self) -> None:
+        ref = PaneRef("%0", (), 0, "/dev/ttys003", 10, 80, 24, False, 0)
+        version = "2.1.354"
+        binary = Path.home() / ".local/share/claude/versions" / version
+        proc = Process(10, 1, 10, "ttys003", 10, "S", "200", version)
+        with patch.object(sys, "platform", "darwin"), patch("monitor.process.macos_executable") as path:
+            path.return_value = binary
+            owner = identify(ref, {10: recognize(proc, ["claude"])})
+            path.assert_called_once_with(10)
+            self.assertIsInstance(owner, Identity)
+            self.assertEqual(owner.kind, Kind.CLAUDE)
+            headless = recognize(proc, ["claude", "-p"])
+            self.assertTrue(headless.headless)
+            self.assertEqual(identify(ref, {10: headless}), Absent("no-foreground-agent"))
+            for other in (None, Path("/tmp") / version, binary.with_name("2.1.355")):
+                with self.subTest(executable=other):
+                    path.return_value = other
+                    owner = identify(ref, {10: recognize(proc, ["claude"])})
+                    self.assertEqual(owner, Unknown("unverified-launcher"))
+
+    def test_versioned_linux_process_does_not_probe_macos(self) -> None:
+        proc = Process(10, 1, 10, "123", 10, "S", "200", "2.1.354")
+        with patch.object(sys, "platform", "linux"), patch("monitor.process.macos_executable") as path:
+            self.assertIsNone(recognize(proc, ["claude"]).kind)
+            path.assert_not_called()
 
     def test_macos_framework_python_scripts(self) -> None:
         ref = PaneRef("%0", (), 0, "/dev/ttys003", 10, 80, 24, False, 0)
@@ -95,6 +121,15 @@ class ProcessTest(TestCase):
 
 
 class LiveProcessTest(TmuxTest):
+    @skipUnless(sys.platform == "darwin", "requires macOS proc_pidpath")
+    def test_macos_executable_follows_launcher_symlink(self) -> None:
+        binary = Path("/bin/sleep")
+        launcher = self.s.home / "claude"
+        launcher.symlink_to(binary)
+        self.s.run("respawn-pane", "-k", str(launcher), "60")
+        pid = int(self.s.run("display", "-p", "#{pane_pid}"))
+        eventually(lambda: macos_executable(pid) == binary)
+
     def test_interpreter_position(self) -> None:
         self.s.agent("claude.js", "ready")
         panes = read(Server.connect(self.s.socket))
