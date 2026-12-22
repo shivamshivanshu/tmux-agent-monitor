@@ -6,6 +6,7 @@ import re
 from .agents import AGENTS
 from .model import Event, Hint, Kind, PaneState, Phase, WaitReason
 
+UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 MAX_TOKEN = 1024
 _VERSION = "v2_"
 _NAME = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
@@ -50,6 +51,10 @@ def compact_json(value: object) -> bytes:
 
 def digest_id(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()[:32] if value else ""
+
+
+def session_digest(value: str) -> str:
+    return digest_id(value.lower() if UUID.fullmatch(value) else value)
 
 
 def _encode(data: dict) -> str:

@@ -16,12 +16,12 @@ from pathlib import Path
 
 from . import codec, inventory, navigate, process, schedule, sidebar
 from .agents import AGENTS
+from .codec import UUID
 from .model import Event, Identity, Kind, PaneRef
 from .tmux import Server, TmuxError
 
 LIMIT = 1 << 20
 MAX_LIVE = 512
-UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 ERRORS = (OSError, TmuxError, ValueError)
 
 
@@ -218,7 +218,7 @@ def conflicts(ref: PaneRef, owner: Identity, epoch: str, live: Live) -> bool:
     for item in (hint if hint and hint.epoch == epoch else None, state):
         if (item and item.kind == owner.kind and item.fingerprint == owner.fingerprint
                 and item.revision > live.revision
-                and ((item.session and item.session != codec.digest_id(live.uuid))
+                and ((item.session and item.session != codec.session_digest(live.uuid))
                      or (item == hint and hint.event == Event.END))):
             return True
     return False

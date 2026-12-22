@@ -61,8 +61,10 @@ def merge(prior: PaneState | None, inbox: Hint | None, new: Hint) -> Hint | None
     # A prompt or progress between two waits starts a new episode even within one scan.
     resumed = new.event.requests_attention and inbox and inbox.event == Event.TOOL
     opened = bool(inbox and (inbox.opened or resumed))
+    acknowledged = bool(inbox and inbox.acknowledged and inbox.event.requests_attention
+                        and new.event.requests_attention)
     return replace(new, session=new.session or session, turn=new.turn or turn,
-                   previous_turn=previous_turn, opened=opened)
+                   previous_turn=previous_turn, opened=opened, acknowledged=acknowledged)
 
 
 def submit(agent: str, event: str, session_id: str | None, turn_id: str,
@@ -102,7 +104,7 @@ def submit(agent: str, event: str, session_id: str | None, turn_id: str,
                 prior = codec.decode(ref.record)
                 inbox = pending(ref.inbox, server.epoch, owner, prior)
                 new = Hint(server.epoch, owner.fingerprint, kind, revision, action,
-                           codec.digest_id(session_id), codec.digest_id(turn_id), reason=reason)
+                           codec.session_digest(session_id), codec.digest_id(turn_id), reason=reason)
                 hint = merge(prior, inbox, new)
                 if hint:
                     commands.append(f"set -p -t {pane} @am_inbox {codec.encode_hint(hint)}")
@@ -116,7 +118,7 @@ def submit(agent: str, event: str, session_id: str | None, turn_id: str,
             previous = None
             if action in (Event.PROMPT, Event.END):
                 from . import resume
-                if rejected and resume.UUID.fullmatch(session_id or ""):
+                if rejected and codec.UUID.fullmatch(session_id or ""):
                     return
                 previous = resume.previous_revision(server, pane, revision)
                 if previous is not None:
