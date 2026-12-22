@@ -45,7 +45,7 @@ set -g @agent-monitor-key-label 'N'
    and select `tmux-agent-monitor` to update it. Reload the configuration
    after the update so the running server uses the new hooks and worker.
 3. [Install or refresh the agent hooks](README.md#agent-hooks) on each host
-   and restart your agents. Verify six Claude hooks and seven Codex hooks,
+   and restart your agents. Verify nine Claude hooks and seven Codex hooks,
    including `Interrupt`. Review Codex trust in `/hooks`. Use one registration
    per event. Without status events, discovered agents remain IDLE.
 4. Press **prefix + B** to toggle the panel. Use **prefix + G** for the wide

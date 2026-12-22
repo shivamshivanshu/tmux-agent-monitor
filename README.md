@@ -195,7 +195,7 @@ codex plugin add monitor-hooks@tmux-agent-monitor
 ```
 
 After updating the checkout, refresh or reinstall the hook plugins from
-the updated marketplace on each host. Restart the agents. Verify **six Claude
+the updated marketplace on each host. Restart the agents. Verify **nine Claude
 hooks** with `claude plugin details monitor-hooks@tmux-agent-monitor` and
 **seven Codex hooks** in `/hooks`. Review and trust the updated Codex commands,
 including `Interrupt`. For manual registrations, match the events and arguments
@@ -206,11 +206,12 @@ in [Claude's manifest](plugins/claude/hooks/hooks.json) and
 |---|---|
 | `SessionStart` | Capture for opt-in chat resume only |
 | `UserPromptSubmit` | Open a turn and show RUN |
-| `PostToolUse` | Resume RUN within an open turn |
-| Claude `Notification` with `permission_prompt` or `elicitation_dialog` | WAIT for permission or an answer |
+| `PostToolUse`, Claude `PostToolUseFailure` | Resume RUN within an open turn |
+| Claude `PermissionRequest` for `AskUserQuestion` | WAIT for an answer at once, without a toast |
+| Claude `Notification` with `permission_prompt` or `elicitation_dialog` | WAIT for permission or an answer, unless already waiting |
 | Codex `PermissionRequest` | WAIT for approval |
 | `Stop` | Return to IDLE, showing DONE for an unseen completion |
-| Codex `Interrupt` | Return to IDLE without DONE |
+| `Interrupt` | Return to IDLE without DONE |
 | `SessionEnd` | Release the matching session and clear its status |
 
 A new prompt reopens a closed turn. The monitor rejects conflicting session
@@ -219,7 +220,12 @@ in an open matching session. Such events are ordered by receipt. A repeated
 Claude Stop without a turn ID can appear genuine after the next prompt in
 the same session.
 
-The two WAIT routes send an OSC 9 toast by default. Codex may approve a
+Claude sends its `Notification` about six seconds after a prompt appears, so
+a permission prompt shows WAIT after that delay. Claude reports nothing when
+you approve a tool. A late approval therefore keeps WAIT until the tool ends.
+A background subagent that asks after the main turn has ended is not shown.
+
+Claude's `Notification` and Codex's `PermissionRequest` send an OSC 9 toast by default. Codex may approve a
 request automatically. A subsequent progress or terminal event clears WAIT,
 but a notification may already have been sent.
 
@@ -231,7 +237,7 @@ adds a separate private file. State and resume updates require a top-level
 reporter that can be traced to the pane's live agent process.
 
 To stop reporting, disable the hook plugin or remove your registrations and
-restart the agents. Reload the monitor to clear outstanding status. Disabling
+restart the agents. Disable and reload the monitor to clear outstanding status. Disabling
 the tmux monitor alone leaves hook ownership unchanged. If you handed off
 alerts to the monitor, use `bin/agent-monitor alerts restore-hooks` to resume
 hook notifications.
@@ -286,7 +292,9 @@ hooks and output generations, the monitor uses events and a 10-second
 recovery pass. The fallback polls every two seconds. Run `scan` for immediate reconciliation and reload
 if doctor shows a missing heartbeat. A scan verifies processes and applies
 pending events. Only an explicit preview reads terminal contents, up to 64 KiB.
-Missed hooks can leave stale status until another event arrives.
+Missed hooks can leave stale status until another event arrives. On macOS the
+monitor reads the arguments of possible agent processes to tell interactive
+sessions from commands such as `codex exec`. It never stores or logs them.
 
 Discovery checks for the exact process names `claude` and `codex` and their
 supported script launchers. Hidden processes, renamed binaries, nested
@@ -298,8 +306,10 @@ even if the launcher symlink has moved.
 A stopped agent shows SUSPENDED. A temporary failure to verify a known
 agent shows UNKNOWN. Both preserve the previous phase, its age, unread
 status and pending events. When the same process returns, the monitor
-restores its state or applies newer events. Exit, replacement and reload
-discard the old status and pending events. A reload keeps matching labels.
+restores its state or applies newer events. Exit and replacement discard the
+old status and pending events. A reload keeps status, pending events and labels
+for processes it can still verify, and hooks that fire meanwhile wait for it.
+Run `bin/agent-monitor disable` before reloading to start from a clean state.
 
 The selected pane of any interactive viewer clears unread outside
 copy mode and this plugin's popups. With focus reporting enabled the client
@@ -324,8 +334,11 @@ Both run the diagnostic probe. Linux runs the full suite, and macOS checks
 process detection, TPM startup and navigation. To exercise the polling
 fallback locally, put tmux 3.7b first on `PATH` before running the tests.
 
+`python3 -m tests.burst` fires the hooks of eight simulated agents at once and
+checks that every mark settles. Run it alone after changing hook delivery.
+
 See [benchmarks](docs/benchmarks.md) for the measurement procedure, timings
-and CPU overhead. The scanner uses procfs on Linux and system ps on macOS.
+and CPU overhead. The scanner uses procfs on Linux. On macOS it uses system ps and libproc.
 The macOS adapter and SSH latency have not been verified.
 
 ## Python development checks

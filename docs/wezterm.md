@@ -44,7 +44,7 @@ bin/agent-monitor alerts restore-hooks
 
 `off` stops monitor alerts. It leaves hook ownership unchanged. Detach, publishing off for the recipient, reload or disable also revoke the destination. After handoff, hooks stay silent until `restore-hooks`, which also stops monitor alerts and works after disable. Hooks outside tmux are unaffected. Use `off` before selecting another client. A new server starts with the original hook routing.
 
-Delivery is best effort. An uncertain identity, monitoring gap of 30 seconds, busy terminal or interrupted send can suppress a request. The monitor never retries a toast. Codex may approve a request automatically. If the next progress event is late or missing, the monitor can still notify you. Use a trusted terminal path, since terminal escapes do not authenticate senders.
+Delivery is best effort. An uncertain identity, monitoring gap of 30 seconds, busy terminal or interrupted send can suppress a request. The monitor never retries a toast, but a request it could not verify in time stays due for the next check. Codex may approve a request automatically. If the next progress event is late or missing, the monitor can still notify you. Use a trusted terminal path, since terminal escapes do not authenticate senders.
 
 ## Wire format
 
@@ -79,6 +79,7 @@ owner and device before each nonblocking write through the same open descriptor.
 A detach can still race the final check because tmux clients do not take the
 monitor's writer lock. Terminal output may interleave. Backpressure or
 hangup can lose frames. A positive short write can leave an unterminated
-OSC. A short or interrupted write revokes that attachment until a new opt-in. No continuation
+OSC. A short or interrupted write revokes that attachment until a new opt-in.
+A timeout before a write or after a complete one keeps it, except while opting out. No continuation
 is sent. Transport and GUI behavior need separate testing on the actual
 Mac, SSH or mosh setup.
