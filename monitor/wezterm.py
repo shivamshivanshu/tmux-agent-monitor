@@ -230,14 +230,14 @@ def deliver(server: Server, feed: Feed, entry: Attachment, frame: bytes) -> int:
 def write_frame(server: Server, reserved: Feed, entry: Attachment, frame: bytes) -> int:
     def attempt(fd: int) -> int | None:
         """Only known zero-byte backpressure returns None."""
-        if (not os.isatty(fd) or device(os.fstat(fd)) != entry.device
-                or device(os.lstat(entry.tty)) != entry.device):
-            return 0
         # Match the complete reservation and client after opening, including for clears.
         check = "#{&&:" + server.guard + "," + ENABLED + "}"
         reply = server.call(*CLIENTS, ";", "display", "-p", check, ";", "show", "-sqv", OPTION)
-        clients, _, token = reply.partition("\n1\n")
-        if token != reserved.token(server.epoch) or clients.splitlines().count(entry.client) != 1:
+        clients, _, token = ("\n" + reply).partition("\n1\n")
+        if token != reserved.token(server.epoch):
+            raise TmuxError("WezTerm reservation changed")
+        if (clients.splitlines().count(entry.client) != 1 or not os.isatty(fd)
+                or device(os.fstat(fd)) != entry.device or device(os.lstat(entry.tty)) != entry.device):
             return 0
         if sys.platform == "darwin":
             queued, = struct.unpack("i", fcntl.ioctl(fd, termios.TIOCOUTQ, bytes(4)))
@@ -267,9 +267,8 @@ def write_frame(server: Server, reserved: Feed, entry: Attachment, frame: bytes)
                 os.close(fd)
             except OSError:
                 pass
-    except OSError, TmuxError:
-        pass
-    return 0
+    except OSError:
+        return 0
 
 
 def clear(server: Server) -> None:
@@ -307,7 +306,12 @@ def configure(server: Server, mode: FeedMode | Literal["off"], name: str | None)
         others = tuple(a for a in current if a.tty != tty)
         short = False
         if prior and (mode == "off" or (prior.mode == FeedMode.DETAIL and mode == FeedMode.SUMMARY)):
-            short = 0 < deliver(server, feed, prior, CLEAR) < len(CLEAR)
+            try:
+                short = 0 < deliver(server, feed, prior, CLEAR) < len(CLEAR)
+            except TmuxError:
+                if mode == "off" and server.current() and not any(a.tty == tty for a in load(server).clients):
+                    return "off"
+                raise
         if mode == "off" or short:
             updated = replace(feed, clients=others)
         else:
@@ -328,13 +332,11 @@ def configure(server: Server, mode: FeedMode | Literal["off"], name: str | None)
         return mode if identity in sent else mode + " queued"
 
 
-def settled_panes(server: Server) -> list[PaneRef] | None:
+def scan_panes(server: Server) -> tuple[bool, list[PaneRef]]:
     settled = "#{&&:#{m/r:^[0-9]+$,#{@am_last_scan}},#{&&:#{==:#{@am_cursor},},#{==:#{@am_scan_clean},1}}}"
     output = server.call("display", "-p", settled, ";", "list-panes", "-a", "-F", inventory.FORMAT)
     clean, _, panes = output.partition("\n")
-    if clean != "1" or not panes:
-        return None
-    return inventory.parse_panes(panes, strict=True)
+    return clean == "1" and bool(panes), inventory.parse_panes(panes, strict=True)
 
 
 def committed_rows(refs: list[PaneRef]) -> list[Row] | None:
@@ -351,8 +353,8 @@ def committed_rows(refs: list[PaneRef]) -> list[Row] | None:
 
 
 def snapshot(server: Server) -> list[Row] | None:
-    refs = settled_panes(server)
-    return committed_rows(refs) if refs is not None else None
+    settled, refs = scan_panes(server)
+    return committed_rows(refs) if settled else None
 
 
 def publish(server: Server, period: int) -> set[str]:

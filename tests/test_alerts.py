@@ -275,6 +275,24 @@ class AlertTest(TmuxTest):
         self.assertNotIn(OSC, self.fire(104))
         self.assertEqual(self.fire(105).count(OSC), 1)
 
+    def test_deferred_scan_keeps_unverified_wait_silent(self) -> None:
+        self.s.cli("alerts", "on", "--confirm-hooks", "--client", self.client.name)
+        self.fire(100)
+        self.s.run("new-window", "-d", "sleep 600")
+        self.s.agent("codex", "new", "%2")
+        self.s.enqueue(Event.REQUEST, "%2")
+        with (self.server.writer(), patch.object(process, "identify", return_value=Unknown("unavailable")),
+              patch("time.time", return_value=101)):
+            self.assertGreater(scan.reconcile(self.server, "manual", budget=0).deferred, 0)
+            self.assertFalse(alerts.poll(self.server, full=True))
+        self.s.enqueue(Event.REQUEST, "%2")
+        self.assertNotIn(OSC, self.fire(102))
+        self.assertNotIn(OSC, self.fire(103))
+        self.s.enqueue(Event.TOOL, "%2")
+        self.s.enqueue(Event.REQUEST, "%2")
+        self.assertNotIn(OSC, self.fire(104))
+        self.assertEqual(self.fire(105).count(OSC), 1)
+
     def test_enrollment_silences_unverified_waits_without_matching_records(self) -> None:
         self.s.agent("codex", "replacement", "%1")
         self.s.run("new-window", "-d", "sleep 600")

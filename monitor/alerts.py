@@ -210,13 +210,25 @@ def poll(server: Server, *, full: bool) -> bool:
                 return False
         can_send = prior is not None and any(item.due(now) for item in prior.values())
         with server.writer(inbox=True) if can_send else nullcontext():
-            refs = wezterm.settled_panes(server)
-            if refs is None or (rows := wezterm.committed_rows(refs)) is None:
-                if full and prior is None:
+            settled, refs = wezterm.scan_panes(server)
+            rows = wezterm.committed_rows(refs)
+            if settled and rows is not None:
+                watch, due = advance(prior, rows, feed.server_id, now)
+                watch.update(pending_baseline(prior, refs, server.epoch))
+            elif prior is None:
+                if full:
                     server.publish(f"set -s {WATCH} continuing")
                 return False
-            watch, due = advance(prior, rows, feed.server_id, now)
-            watch.update(pending_baseline(prior, refs, server.epoch))
+            else:
+                # A follow-up can consume the blocked inbox before the next settled scan.
+                watch = prior | pending_baseline(prior, refs, server.epoch)
+                for row in rows or ():
+                    if row.state.phase in (Phase.UNKNOWN, Phase.SUSPENDED):
+                        watch[wezterm.digest(row.key)] = BLOCKED
+                if watch == prior:
+                    return False
+                now = int(saved.split()[1])
+                due = []
             token = watch_token(feed.server_id, now, watch)
             if len(token) > MAX_BYTES:
                 server.publish(f"set -s {WATCH} {BASELINE}")

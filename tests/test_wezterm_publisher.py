@@ -354,6 +354,18 @@ class PublisherTest(TmuxTest):
             self.assertEqual(write.call_args_list[0], write.call_args_list[1])
         self.assertEqual(read(self.client), [None])
 
+    def test_revocation_during_snapshot_retry_survives_next_publish(self) -> None:
+        self.scan()
+        for change in (("set", "-s", "@am_wezterm_enabled", "0"), ("set", "-su", "@am_wezterm")):
+            self.opt("summary")
+            with (self.subTest(change=change), patch.object(wezterm, "sys", platform="linux"),
+                  patch.object(os, "write", side_effect=BlockingIOError(errno.EAGAIN, "busy")) as write,
+                  patch.object(wezterm.time, "sleep", side_effect=lambda delay: self.s.run(*change))):
+                self.fire(1)
+                self.assertFalse(wezterm.load(self.server).clients)
+                self.fire(1)
+                write.assert_called_once()
+
     def test_would_block_rechecks_consent_and_attachment(self) -> None:
         tty = self.client.name
         slave = os.open(tty, os.O_RDWR | os.O_NOCTTY)

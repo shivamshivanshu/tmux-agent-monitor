@@ -96,7 +96,8 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
         previous = prior[ref.pane]
         hint = (report.pending(ref.inbox, server.epoch, owner, previous)
                 if ref.inbox and not isinstance(owner, Absent) else None)
-        if viewed is None and ((previous and previous.unread) or (hint and hint.event == Event.STOP)):
+        new_stop = hint and hint.event == Event.STOP and not hint.acknowledged
+        if viewed is None and ((previous and previous.unread) or new_stop):
             viewed = visible(server, refs, clients)
         focused = viewed is not None and ref.pane in viewed
         state = reduce.step(previous, owner, focused, wall, hint)
@@ -145,7 +146,7 @@ def reconcile(server: Server, trigger: str, budget: float = BUDGET, *, temporary
 
     metadata = []
     if cursor != next_cursor:
-        metadata.append(f"set -s @am_cursor {next_cursor}" if next_cursor else "set -su @am_cursor")
+        metadata.append(f"set -s @am_cursor '{next_cursor}'" if next_cursor else "set -su @am_cursor")
     if full_scan:
         metadata.append(f"set -s @am_last_scan {int(time.time())}")
     settled = str(int(clean and not stats.stale))
