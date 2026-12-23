@@ -56,7 +56,7 @@ A selected UNKNOWN row gives the reason detection failed. The list also shows
 time in the current state and adds session IDs to distinguish duplicate rows.
 
 In a narrow panel each agent takes two lines, state above name, as long as
-they all fit. Otherwise each takes one.
+they all fit. Otherwise each takes one. Agents idle for 10 minutes are dimmed.
 
 With tmux mouse support enabled, click an agent to jump or use the
 wheel to move the highlight. Scrolling over the sidebar keeps focus in your

@@ -38,6 +38,7 @@ class Mouse:
 
 ESC_DELAY_MS = 25
 WIDE_ROW = 54
+QUIET_AFTER_SECONDS = 600
 SGR_PREFIX = "\x1b[<"
 SGR_LIMIT = 32
 
@@ -133,6 +134,9 @@ class Item:
 
     def address(self, shared: bool) -> str:
         return f"{self.alias.session}:{self.position}" if shared else self.position
+
+    def quiet(self, now: float) -> bool:
+        return self.status == "IDLE" and now - self.row.state.since >= QUIET_AFTER_SECONDS
 
     def elapsed(self, now: float) -> str:
         return f" {age(int(now - self.row.state.since)):>3}"
@@ -304,6 +308,8 @@ class Picker:
                 style = self.colors.get(item.row.state.mark, 0)
                 if item == self.selected:
                     style |= curses.A_REVERSE
+                elif item.quiet(now):
+                    style |= curses.A_DIM
                 shared = positions[item.position] > 1
                 lines = item.card(width - 1, now, shared) if two_line else [item.line(width - 1, now, shared)]
                 for y, text in enumerate(lines, len(self.targets) + 1):

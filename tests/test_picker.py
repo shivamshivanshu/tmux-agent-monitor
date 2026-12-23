@@ -338,6 +338,24 @@ class PickerTest(TmuxTest):
                                (15, " WAIT  2m   0.0"), (12, " WAIT    0.0")):
             self.assertEqual(item.card(width, row.state.since + 120, False)[0], heading)
 
+    def test_dims_only_unselected_agents_idle_for_ten_minutes(self) -> None:
+        panel = picker.Picker(self.server, clients(self.server)[0], "session")
+        row, = inventory.rows(self.server)
+        cases = ((Phase.IDLE, False, 600, curses.A_DIM), (Phase.IDLE, False, 599, 0), (Phase.IDLE, True, 600, 0),
+                 (Phase.WORKING, False, 600, 0), (Phase.WAITING, False, 600, 0))
+        win = Mock()
+        win.getmaxyx.return_value = (15, 34)
+        panel.colors = {}
+        for phase, unread, seconds, style in cases:
+            with self.subTest(phase=phase, unread=unread, seconds=seconds):
+                state = replace(row.state, phase=phase, unread=unread, since=1000)
+                item = picker.Item(replace(row, state=state), row.ref.aliases[0], "name")
+                panel.items = [item]
+                for panel.selected, expected in ((None, style), (item, curses.A_REVERSE)):
+                    with patch("time.time", return_value=1000 + seconds):
+                        panel.draw(win)
+                    self.assertEqual(win.chgat.call_args.args[-1], expected)
+
     def test_reordering_done_and_monochrome_unknown_detail(self) -> None:
         panel = picker.Picker(self.server, clients(self.server)[0], "session")
         row, = inventory.rows(self.server)
